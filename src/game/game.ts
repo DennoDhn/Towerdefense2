@@ -2,7 +2,7 @@ import { Rng } from '../core/rng';
 import { angleDiff, dist2, rotateTowards, TAU } from '../core/math';
 import { ENEMIES } from '../data/enemies';
 import { TOWERS, investedCost } from '../data/towers';
-import { endlessHpScale, endlessWave } from '../data/endless';
+import { endlessBossHpFactor, endlessHpScale, endlessWave } from '../data/endless';
 import type { DmgType, EnemyId, TargetMode, TowerId, WaveDef } from '../data/types';
 import { Path } from './path';
 import { ABILITIES, BASE_LIVES, type GameConfig } from './config';
@@ -174,7 +174,9 @@ export class Game {
   }
 
   hpScale(waveIdx: number, boss: boolean): number {
-    const m = this.cfg.map.hpMult * this.cfg.mods.hpMult;
+    const mods = this.cfg.mods;
+    const ramp = mods.hpRamp && mods.hpMult > 1 ? Math.min(1, waveIdx / mods.hpRamp) : 1;
+    const m = this.cfg.map.hpMult * (1 + (mods.hpMult - 1) * ramp);
     if (boss) return m * (this.cfg.mode === 'endless' ? endlessHpScale(Math.max(0, waveIdx - 9)) : 1);
     if (this.cfg.mode === 'endless' && waveIdx >= this.cfg.map.waves.length) {
       return m * (1 + 0.07 * 9) * endlessHpScale(waveIdx - this.cfg.map.waves.length);
@@ -205,7 +207,8 @@ export class Game {
   spawnEnemy(type: EnemyId, path: number, d: number, waveIdx: number, parent?: Enemy): Enemy {
     const def = ENEMIES[type];
     const isBoss = !!def.boss;
-    const hpm = this.hpScale(waveIdx, isBoss);
+    let hpm = this.hpScale(waveIdx, isBoss);
+    if (isBoss && !parent && this.cfg.mode === 'endless' && waveIdx >= this.cfg.map.waves.length) hpm *= endlessBossHpFactor(this.cfg.seed, waveIdx, type);
     const p = this.paths[path];
     const e: Enemy = {
       uid: this.uid++, def, type, alive: true,
@@ -506,7 +509,7 @@ export class Game {
       // movement
       let sp = e.speed * e.speedMult;
       if (e.slowT > 0) sp *= 1 - e.slow;
-      if (e.burrowed) sp *= 1.35;
+      if (e.burrowed) sp *= e.def.boss ? 0.6 : 1.35; // the giant worm digs slowly
       if (e.chargeT > 0) { e.chargeT -= dt; sp *= 2; }
       if (e.stunT > 0) { e.stunT -= dt; sp = 0; }
       e.blocked = false;

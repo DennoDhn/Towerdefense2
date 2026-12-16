@@ -40,6 +40,8 @@ export interface SaveData {
   daily: { last: string; streak: number; completed: number; best: Record<string, number> };
   settings: Settings;
   tutorial: boolean;
+  /** contextual one-time tips already shown */
+  tips: string[];
   run: (RunSnapshot & { dailyKey?: string; weeklyKey?: string }) | null;
   career: { xp: number; level: number };
   contracts: { list: Contract[]; n: number; reroll: boolean; completed: number };
@@ -56,6 +58,7 @@ export function freshSave(): SaveData {
     daily: { last: '', streak: 0, completed: 0, best: {} },
     settings: { music: 0.5, sfx: 0.8, shake: true, dmgNumbers: true, quality: 'high', showRanges: false, touchConfirm: true, paint: 'werk' },
     tutorial: false,
+    tips: [],
     run: null,
     career: { xp: 0, level: 1 },
     contracts: { list: [], n: 0, reroll: true, completed: 0 },

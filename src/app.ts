@@ -1,3 +1,4 @@
+import { ENEMIES } from './data/enemies';
 import { Game, DT, PAD_RADIUS } from './game/game';
 import type { FxEvent } from './game/types';
 import { AutoPlayer, ALL_MIX } from './game/autoplay';
@@ -222,6 +223,7 @@ export class App {
 
   private loop(now: number) {
     const dt = Math.min(0.1, (now - this.last) / 1000);
+    if (this.game && !document.hidden) this.renderer.monitor(now - this.last);
     this.last = now;
     const g = this.game;
     if (g) {
@@ -278,7 +280,12 @@ export class App {
     } else {
       if (m.style !== 'battle') m.setTheme(g.cfg.map.music.root, g.cfg.map.music.tempo, 'battle');
       const bossAlive = g.boss && g.boss.alive && !g.boss.def.miniboss;
-      m.setMood(g.phase === 'victory' || g.phase === 'defeat' ? 'build' : bossAlive ? 'boss' : g.phase === 'wave' ? 'wave' : 'build');
+      const over = g.phase === 'victory' || g.phase === 'defeat';
+      // the calm before a boss wave builds tension instead of the usual build theme
+      const bossNext = g.phase === 'build' && g.wave < g.totalWaves && g.waveDef(g.wave).groups.some((gr) => ENEMIES[gr.e].boss && !ENEMIES[gr.e].miniboss);
+      m.setMood(over ? 'build' : bossAlive ? 'boss' : g.phase === 'wave' ? 'wave' : bossNext ? 'tension' : 'build');
+      const threat = Math.min(1, g.enemies.length / 40) * 0.6 + (1 - g.lives / g.maxLives) * 0.4 + (bossAlive ? 0.3 : 0);
+      m.setIntensity(over ? 0 : threat);
     }
     m.start();
   }

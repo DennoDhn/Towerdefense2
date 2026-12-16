@@ -196,6 +196,8 @@ export interface Modifiers {
   /** tower cost multiplier */
   costMult: number;
   noSell: boolean;
+  /** extra hp (hpMult above 1) ramps in over this many waves – a fair start on hard modes */
+  hpRamp?: number;
   label: string[];
 }
 

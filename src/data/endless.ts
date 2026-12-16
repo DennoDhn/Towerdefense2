@@ -15,6 +15,31 @@ const UNLOCK_AT: [EnemyId, number][] = [
 
 const BOSS_CYCLE: EnemyId[] = ['brecher', 'koloss', 'walze', 'mutter', 'kaefermutter', 'kesselwurm', 'brecher', 'hochofen', 'walze', 'sturmfestung', 'kaefermutter', 'rostkoenig'];
 
+/** each endless run meets the bosses in its own order (the first two stay gentle) */
+const cycles = new Map<number, EnemyId[]>();
+function bossCycle(seed: number): EnemyId[] {
+  let c = cycles.get(seed);
+  if (!c) {
+    const rng = new Rng(seed ^ 0x5bd1e995);
+    c = [...BOSS_CYCLE.slice(0, 2), ...rng.shuffle(BOSS_CYCLE.slice(2))];
+    if (cycles.size > 8) cycles.clear();
+    cycles.set(seed, c);
+  }
+  return c;
+}
+
+/**
+ * The shuffled order must not turn the difficulty curve upside down: a boss that
+ * lands in an early slot is scaled towards the toughness the original slot had
+ * (damped, so a Sturmfestung still feels heavier than a Brecher).
+ */
+export function endlessBossHpFactor(seed: number, n: number, type: EnemyId): number {
+  if (n <= 0 || (n + 1) % 5 !== 0) return 1;
+  const slot = Math.floor((n + 1) / 5 - 1) % BOSS_CYCLE.length;
+  if (bossCycle(seed)[slot] !== type) return 1;
+  return Math.pow(ENEMIES[BOSS_CYCLE[slot]].hp / ENEMIES[type].hp, 0.75);
+}
+
 /** Procedural wave n (0-based) for endless mode. Deterministic for a given seed. */
 export function endlessWave(n: number, seed: number, map: MapDef): WaveDef {
   const rng = new Rng(seed * 7919 + n * 104729);
@@ -25,7 +50,7 @@ export function endlessWave(n: number, seed: number, map: MapDef): WaveDef {
   let at = 0;
   let spent = 0;
   if (n > 0 && (n + 1) % 5 === 0) {
-    const boss = BOSS_CYCLE[Math.floor((n + 1) / 5 - 1) % BOSS_CYCLE.length];
+    const boss = bossCycle(seed)[Math.floor((n + 1) / 5 - 1) % BOSS_CYCLE.length];
     groups.push({ e: boss, n: 1, gap: 1, at: 3, path: rng.int(0, paths - 1) });
     spent += budget * 0.35;
   }

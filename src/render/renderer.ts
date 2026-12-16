@@ -76,8 +76,49 @@ export class Renderer {
     this.resize();
   }
 
+  /** dynamic resolution: drops when the device cannot hold the frame rate */
+  resScale = 1;
+  private frameEma = 16.7;
+  private slowT = 0;
+  private fastT = 0;
+  private capFrames = 0;
+  private seenFrames = 0;
+
+  /**
+   * Called once per displayed frame with the real frame interval. If frames are
+   * consistently slow (and not simply capped at 30 Hz by a battery saver) the
+   * backing-store resolution steps down; it steps back up once there is headroom.
+   */
+  monitor(ms: number) {
+    if (ms <= 0 || ms > 250) return; // tab switch / breakpoint
+    this.frameEma += (ms - this.frameEma) * 0.08;
+    this.seenFrames++;
+    if (ms > 31 && ms < 36) this.capFrames++;
+    if (this.seenFrames > 240) { this.seenFrames = 0; this.capFrames = 0; }
+    const capped = this.seenFrames > 60 && this.capFrames / this.seenFrames > 0.75;
+    const sec = ms / 1000;
+    if (this.frameEma > 21 && !capped) { this.slowT += sec; this.fastT = 0; }
+    else if (this.frameEma < 15) { this.fastT += sec; this.slowT = 0; }
+    else { this.slowT = Math.max(0, this.slowT - sec); this.fastT = 0; }
+    if (this.slowT > 1.5 && this.resScale > 0.6) {
+      this.resScale = Math.max(0.6, Math.round((this.resScale - 0.15) * 100) / 100);
+      this.slowT = 0;
+      this.resize();
+    } else if (this.fastT > 8 && this.resScale < 1) {
+      this.resScale = Math.min(1, Math.round((this.resScale + 0.15) * 100) / 100);
+      this.fastT = 0;
+      this.resize();
+    }
+  }
+
+  /** particle budget factor under load: many enemies → fewer cosmetic particles */
+  get fxBudget() {
+    const n = this.game?.enemies.length ?? 0;
+    return n < 90 ? 1 : Math.max(0.3, 1 - (n - 90) / 200);
+  }
+
   resize() {
-    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.dpr = Math.min(window.devicePixelRatio || 1, 2) * this.resScale;
     const r = this.canvas.getBoundingClientRect();
     this.w = Math.max(1, r.width);
     this.h = Math.max(1, r.height);
@@ -745,7 +786,7 @@ export class Renderer {
       ctx.globalAlpha = 1;
       if (Math.random() < 0.05) this.particles.spawn(PT.Shard, x + (Math.random() - 0.5) * def.size, y + (Math.random() - 0.5) * def.size, 0, -15, 0.5, 2, '#dff8ff');
     }
-    if (e.toxT > 0 && Math.random() < 0.3) {
+    if (e.toxT > 0 && Math.random() < 0.3 * this.fxBudget) {
       this.particles.spawn(PT.Bubble, x + (Math.random() - 0.5) * def.size, y + (Math.random() - 0.5) * def.size, 0, -12, 0.6, 2 + Math.random() * 2.5, e.contagion ? '#d4ff3a' : '#8aff4a');
     }
     if (e.corrode > 0) {
@@ -769,10 +810,10 @@ export class Renderer {
       ctx.strokeStyle = 'rgba(255,210,74,0.12)';
       ctx.beginPath(); ctx.arc(x, y, def.jammer.radius, 0, TAU); ctx.stroke();
     }
-    if (e.chargeT > 0 && Math.random() < 0.6) {
+    if (e.chargeT > 0 && Math.random() < 0.6 * this.fxBudget) {
       this.particles.spawn(PT.Smoke, x - Math.cos(e.a) * def.size, y - Math.sin(e.a) * def.size, -Math.cos(e.a) * 60, -Math.sin(e.a) * 60, 0.6, def.size * 0.5, '#8a7a68', { grow: 20, alpha: 0.6 });
     }
-    if (e.burnT > 0 && Math.random() < 0.45) {
+    if (e.burnT > 0 && Math.random() < 0.45 * this.fxBudget) {
       this.particles.spawn(PT.Fire, x + (Math.random() - 0.5) * def.size, y + (Math.random() - 0.5) * def.size, 0, -30 - Math.random() * 30, 0.35, 4 + def.size * 0.25, '#ffcf6b');
     }
     if (e.stunT > 0) {

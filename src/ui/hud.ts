@@ -616,9 +616,27 @@ export class Hud {
           ), 7000);
         }
         break;
+      case 'telegraph':
+        this.mechTip('telegraph', 'Bossangriff angekündigt', 'Der rote Kreis zeigt, wo der Angriff einschlägt. Betäube den Boss während der Warnung lange genug (Funkenturm, Überlader, EMP), dann verpufft der Angriff.');
+        break;
+      case 'synergy':
+        this.mechTip('synergy', 'Synergie!', 'Schadensarten reagieren miteinander: Frost auf Brennende = Thermoschock, Feuer auf Vergiftete = Verpuffung, Energie auf Unterkühlte = Supraleitung. Kombiniere deine Türme!');
+        break;
+      case 'disabled':
+        this.mechTip('disabled', 'Türme lahmgelegt', 'Bosse können Türme kurzzeitig ausschalten – meist dort, wo deine Abwehr am dichtesten steht. Verteile wertvolle Türme auf mehrere Stellungen.');
+        break;
       case 'rank':
         break;
     }
+  }
+
+  /** one-time contextual explanation of a mechanic, the first time it happens */
+  private mechTip(id: string, title: string, text: string) {
+    const tips = this.app.save.tips;
+    if (tips.includes(id)) return;
+    tips.push(id);
+    this.app.persist();
+    this.toast(h('div', null, h('h4', null, 'Neue Mechanik'), h('h3', null, title), h('p', null, text)), 9000);
   }
 
   banner(title: string, sub: string, boss = false) {
@@ -693,7 +711,7 @@ export class Hud {
     this.setHint(null);
     this.app.save.tutorial = true;
     this.app.persist();
-    setTimeout(() => this.toast(h('div', null, h('h4', null, 'Tipp'), h('h3', null, 'Gegner-Vorschau'), h('p', null, 'Oben siehst du, welche Gegner als Nächstes kommen. Fliegende Gegner (blau) können nur von Bolzer, Rattler, Frostkessel, Raketen und Funkenturm getroffen werden.')), 9000), 600);
+    setTimeout(() => this.toast(h('div', null, h('h4', null, 'Tipp'), h('h3', null, 'Gegner-Vorschau'), h('p', null, 'Oben siehst du, welche Gegner als Nächstes kommen. Fliegende Gegner (blau) treffen nur Bolzer, Rattler, Frostkessel, Donnerkeil, Funkenturm, Lanze und Hangar – Flammen, Säure und Mörser nicht.')), 9000), 600);
   }
 
   // ───────────────────────── modals ─────────────────────────

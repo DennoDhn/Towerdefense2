@@ -337,3 +337,6 @@ input[type=range]::-moz-range-thumb { width: 1.4rem; height: 1.4rem; border-radi
 .cg-head b { margin-left: auto; color: var(--brass2); }
 .cg-up { color: var(--gold); font-weight: 700; animation: pop 0.4s both 1.3s; }
 .cg-contract { color: var(--green); }
+.update-bar { position: fixed; left: 50%; bottom: calc(0.8rem + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 50;
+  display: flex; align-items: center; gap: 0.6rem; padding: 0.5rem 0.7rem; background: #1b1712f0; border: 2px solid var(--brass);
+  border-radius: 10px; box-shadow: 0 6px 20px #000a; font-size: 0.85rem; animation: pop 0.3s both; max-width: calc(100vw - 1.5rem); }

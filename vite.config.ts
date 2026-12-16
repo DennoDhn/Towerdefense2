@@ -6,7 +6,7 @@ export default defineConfig({
   build: { target: 'es2020', assetsInlineLimit: 0, chunkSizeWarningLimit: 900 },
   plugins: [
     VitePWA({
-      registerType: 'autoUpdate',
+      registerType: 'prompt',
       injectRegister: null,
       includeAssets: ['icons/*.png', 'icons/*.svg'],
       manifest: {

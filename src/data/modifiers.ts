@@ -5,8 +5,8 @@ import { TOWERS } from './towers';
 const TOWER_NAMES = Object.fromEntries(Object.entries(TOWERS).map(([k, v]) => [k, v.name])) as Record<TowerId, string>;
 
 export const NIGHTMARE: Modifiers = {
-  ...NO_MODS, hpMult: 1.45, speedMult: 1.08, armorAdd: 2, bountyMult: 0.9, livesMult: 0.5, shieldMult: 1.3,
-  label: ['Albtraum: +45% Lebenspunkte, schneller, +2 Panzerung, halbe Basis-Integrität'],
+  ...NO_MODS, hpMult: 1.35, speedMult: 1.08, armorAdd: 2, bountyMult: 0.9, livesMult: 0.5, shieldMult: 1.3, startGoldMult: 1.25, hpRamp: 5,
+  label: ['Albtraum: bis +35% Lebenspunkte (steigt bis Welle 6), schneller, +2 Panzerung, halbe Integrität, +25% Startgold'],
 };
 
 export const ENDLESS: Modifiers = { ...NO_MODS, label: ['Endlos: Die Wellen hören nie auf.'] };
