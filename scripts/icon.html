@@ -1,0 +1,41 @@
+<!doctype html><html><body style="margin:0;background:#000">
+<canvas id="c" width="1024" height="1024"></canvas>
+<script type="module">
+import { drawTowerBase, drawTurret, drawTurretDynamic } from '/src/render/towerArt.ts';
+const c = document.getElementById('c'); const ctx = c.getContext('2d');
+const maskable = location.search.includes('maskable');
+function draw() {
+  const S = 1024;
+  ctx.clearRect(0,0,S,S);
+  // background
+  const r = maskable ? 0 : 200;
+  ctx.save();
+  ctx.beginPath(); ctx.roundRect(0,0,S,S,r); ctx.clip();
+  const g = ctx.createRadialGradient(S*0.5,S*0.42,40,S*0.5,S*0.5,S*0.75);
+  g.addColorStop(0,'#5a4630'); g.addColorStop(0.6,'#2a2019'); g.addColorStop(1,'#120e0b');
+  ctx.fillStyle = g; ctx.fillRect(0,0,S,S);
+  // magenta glow
+  const m = ctx.createRadialGradient(S*0.72,S*0.3,0,S*0.72,S*0.3,S*0.45);
+  m.addColorStop(0,'rgba(255,61,139,0.55)'); m.addColorStop(1,'rgba(255,61,139,0)');
+  ctx.fillStyle = m; ctx.fillRect(0,0,S,S);
+  // gear ring
+  ctx.translate(S/2,S/2);
+  const k = maskable ? 0.78 : 1;
+  ctx.scale(k,k);
+  ctx.fillStyle = '#c9983a'; ctx.strokeStyle = '#17130f'; ctx.lineWidth = 16;
+  ctx.beginPath();
+  const teeth = 12;
+  for (let i=0;i<teeth*2;i++){ const a=i/(teeth*2)*Math.PI*2; const rr = i%2?400:450; const w=0.13;
+    ctx.lineTo(Math.cos(a-w)*rr,Math.sin(a-w)*rr); ctx.lineTo(Math.cos(a+w)*rr,Math.sin(a+w)*rr); }
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.arc(0,0,330,0,Math.PI*2); ctx.fillStyle='#2a2019'; ctx.fill(); ctx.stroke();
+  // tower
+  ctx.scale(8.2,8.2); ctx.lineJoin='round'; ctx.lineCap='round';
+  drawTowerBase(ctx,'bolzer',3,1);
+  ctx.rotate(-Math.PI/4);
+  drawTurret(ctx,'bolzer',3,1);
+  ctx.restore();
+}
+draw();
+window.done = true;
+</script></body></html>

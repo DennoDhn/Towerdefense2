@@ -1,0 +1,22 @@
+{
+  "name": "boltwerk",
+  "private": true,
+  "version": "1.0.0",
+  "description": "BOLTWERK – ein Tower-Defense-Spiel gegen den Rostschwarm (PWA)",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "balance": "vitest run tests/balance.test.ts --reporter verbose",
+    "icons": "node scripts/make-icons.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "typescript": "^7.0.2",
+    "vite": "^6.4.6",
+    "vite-plugin-pwa": "^2.0.0",
+    "vitest": "^5.1.2"
+  }
+}
