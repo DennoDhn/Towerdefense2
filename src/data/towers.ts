@@ -115,9 +115,73 @@ export const TOWERS: Record<TowerId, TowerDef> = {
         cost: 300, dmg: 150, rate: 0.44, range: 400, splash: 80, minRange: 90, bomblets: 5 },
     ],
   },
+  lanze: {
+    id: 'lanze', name: 'Lanze', role: 'Laser', kind: 'laser', dmgType: 'energy',
+    desc: 'Dauerstrahl, der sich aufheizt: Je länger er auf einem Ziel bleibt, desto mehr Schaden. Ideal gegen zähe Einzelziele.',
+    air: true, ground: true, unlockCost: 30, defaultTarget: 'strong',
+    levels: [
+      { cost: 140, dmg: 19, rate: 1, range: 165, ramp: 3, rampTime: 2.4 },
+      { cost: 110, dmg: 28, rate: 1, range: 172, ramp: 3.2, rampTime: 2.2 },
+      { cost: 150, dmg: 40, rate: 1, range: 180, ramp: 3.4, rampTime: 2 },
+    ],
+    specs: [
+      { id: 'focus', name: 'Fokuslinse', desc: 'Bündelt alles in einen Strahl: heizt bis zum 7-fachen Schaden auf. Der Bosskiller.',
+        cost: 260, dmg: 52, rate: 1, range: 195, ramp: 7, rampTime: 3.2 },
+      { id: 'prism', name: 'Prisma', desc: 'Teilt den Strahl auf drei Ziele. Jeder Teilstrahl heizt für sich auf.',
+        cost: 240, dmg: 34, rate: 1, range: 185, ramp: 3, rampTime: 1.8, beams: 3 },
+    ],
+  },
+  aetzer: {
+    id: 'aetzer', name: 'Ätzer', role: 'Säure', kind: 'acid', dmgType: 'toxic',
+    desc: 'Verschießt Säurekugeln. Gift ignoriert Panzerung und zerfrisst sie: getroffene Gegner verlieren Rüstung für alle Türme.',
+    air: false, ground: true, unlockCost: 20, defaultTarget: 'strong',
+    levels: [
+      { cost: 100, dmg: 13, rate: 0.95, range: 150, splash: 42, poisonDps: 12, poisonTime: 3, corrode: 1, corrodeMax: 3 },
+      { cost: 75, dmg: 18, rate: 1, range: 156, splash: 46, poisonDps: 18, poisonTime: 3, corrode: 1.5, corrodeMax: 4.5 },
+      { cost: 110, dmg: 25, rate: 1.05, range: 162, splash: 50, poisonDps: 26, poisonTime: 3.2, corrode: 2, corrodeMax: 6 },
+    ],
+    specs: [
+      { id: 'plague', name: 'Seuchenkessel', desc: 'Ansteckend: Stirbt ein vergifteter Gegner, springt das Gift auf alle in der Nähe über.',
+        cost: 220, dmg: 26, rate: 0.95, range: 170, splash: 56, poisonDps: 34, poisonTime: 3.5, corrode: 2, corrodeMax: 6, contagion: true },
+      { id: 'dissolve', name: 'Zersetzer', desc: 'Hochkonzentrierte Säure frisst bis zu 14 Panzerung weg. Panzerkäfer werden zu Blech.',
+        cost: 230, dmg: 34, rate: 0.9, range: 170, splash: 48, poisonDps: 30, poisonTime: 3.5, corrode: 4, corrodeMax: 14 },
+    ],
+  },
+  hangar: {
+    id: 'hangar', name: 'Hangar', role: 'Drohnen', kind: 'drone', dmgType: 'kinetic',
+    desc: 'Startet bewaffnete Drohnen, die selbstständig Ziele im großen Umkreis jagen – auch Luftziele.',
+    air: true, ground: true, unlockCost: 40, defaultTarget: 'first',
+    levels: [
+      { cost: 170, dmg: 12, rate: 2.6, range: 250, drones: 2, droneSpeed: 230 },
+      { cost: 120, dmg: 17, rate: 2.8, range: 265, drones: 2, droneSpeed: 250 },
+      { cost: 160, dmg: 18, rate: 3, range: 280, drones: 3, droneSpeed: 270 },
+    ],
+    specs: [
+      { id: 'hunters', name: 'Jagdstaffel', desc: 'Fünf schnelle Abfangjäger mit panzerbrechender Munition.',
+        cost: 280, dmg: 19, rate: 3.4, range: 300, drones: 5, droneSpeed: 320, pierce: 0.5 },
+      { id: 'bombers', name: 'Bombergeschwader', desc: 'Drei schwere Bomber werfen Sprengbomben auf Bodengegner.',
+        cost: 300, dmg: 95, rate: 0.7, range: 300, drones: 3, droneSpeed: 170, bombs: true, splash: 60 },
+    ],
+  },
+  leitstand: {
+    id: 'leitstand', name: 'Leitstand', role: 'Unterstützung', kind: 'support', dmgType: 'energy',
+    desc: 'Greift nicht an. Verstärkt alle Türme im Umkreis und deckt getarnte Gegner auf. Nicht stapelbar.',
+    air: false, ground: false, unlockCost: 45, defaultTarget: 'first',
+    levels: [
+      { cost: 130, dmg: 0, rate: 0, range: 130, auraDmg: 0.12 },
+      { cost: 110, dmg: 0, rate: 0, range: 140, auraDmg: 0.18, auraRange: 0.04 },
+      { cost: 150, dmg: 0, rate: 0, range: 150, auraDmg: 0.24, auraRange: 0.08 },
+    ],
+    specs: [
+      { id: 'command', name: 'Kommandobrücke', desc: 'Feuerleitrechner: +30% Schaden und +20% Feuerrate für alle Türme im Umkreis.',
+        cost: 280, dmg: 0, rate: 0, range: 160, auraDmg: 0.3, auraRate: 0.2, auraRange: 0.08 },
+      { id: 'radar', name: 'Radarschüssel', desc: 'Riesiger Erfassungsbereich: +15% Reichweite für Türme, Gegner im Bereich erleiden +20% Schaden.',
+        cost: 260, dmg: 0, rate: 0, range: 240, auraDmg: 0.2, auraRange: 0.15, mark: 0.2 },
+    ],
+  },
 };
 
-export const TOWER_ORDER: TowerId[] = ['bolzer', 'rattler', 'frost', 'glut', 'donner', 'funken', 'moerser'];
+export const TOWER_ORDER: TowerId[] = ['bolzer', 'rattler', 'frost', 'glut', 'aetzer', 'donner', 'lanze', 'funken', 'hangar', 'leitstand', 'moerser'];
 
 /** Total gold invested to reach a level (0..2) or spec (level 3). */
 export function investedCost(def: TowerDef, level: number, spec: number, costMult = 1): number {

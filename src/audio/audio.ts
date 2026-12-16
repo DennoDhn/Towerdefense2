@@ -16,6 +16,12 @@ const LIMITS: Partial<Record<SfxName, { gap: number; voices: number }>> = {
   rocket: { gap: 0.06, voices: 4 },
   mortar: { gap: 0.08, voices: 3 },
   shield: { gap: 0.1, voices: 2 },
+  drone: { gap: 0.04, voices: 4 },
+  acid: { gap: 0.07, voices: 3 },
+  splat: { gap: 0.08, voices: 3 },
+  synergy: { gap: 0.15, voices: 2 },
+  burrow: { gap: 0.12, voices: 2 },
+  warn: { gap: 0.5, voices: 1 },
 };
 
 /** Central audio engine: procedurally synthesised SFX + generative music. */
@@ -27,8 +33,6 @@ export class AudioEngine {
   private buffers = new Map<SfxName, AudioBuffer>();
   private last = new Map<SfxName, number>();
   private active = new Map<SfxName, number>();
-  private flameSrc: AudioBufferSourceNode | null = null;
-  private flameGain: GainNode | null = null;
   music: Music | null = null;
   sfxVol = 0.8;
   musicVol = 0.55;
@@ -124,23 +128,42 @@ export class AudioEngine {
     src.start();
   }
 
-  /** continuous flame loop, level 0..1 */
-  setFlame(level: number) {
+  private loops = new Map<SfxName, { src: AudioBufferSourceNode; gain: GainNode }>();
+
+  /** continuous loops (flamethrower, laser), level 0..1 */
+  setLoop(name: 'flame' | 'laser', level: number) {
     const ctx = this.ctx;
     if (!ctx || !this.ready) return;
-    if (!this.flameSrc) {
-      const b = this.buffers.get('flame');
+    let l = this.loops.get(name);
+    if (!l) {
+      if (level <= 0) return;
+      const b = this.buffers.get(name);
       if (!b) return;
-      this.flameSrc = ctx.createBufferSource();
-      this.flameSrc.buffer = b;
-      this.flameSrc.loop = true;
-      this.flameGain = ctx.createGain();
-      this.flameGain.gain.value = 0;
-      this.flameSrc.connect(this.flameGain);
-      this.flameGain.connect(this.sfx);
-      this.flameSrc.start();
+      const src = ctx.createBufferSource();
+      src.buffer = b;
+      src.loop = true;
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      src.connect(gain);
+      gain.connect(this.sfx);
+      src.start();
+      l = { src, gain };
+      this.loops.set(name, l);
     }
-    this.flameGain!.gain.setTargetAtTime(Math.min(1, level) * 0.55, ctx.currentTime, 0.08);
+    l.gain.gain.setTargetAtTime(Math.min(1, level) * (name === 'flame' ? 0.55 : 0.35), ctx.currentTime, 0.08);
+  }
+
+  setFlame(level: number) { this.setLoop('flame', level); }
+
+  /** briefly lower the music under big moments */
+  duck(amount = 0.5, sec = 1.5) {
+    const ctx = this.ctx;
+    if (!ctx || !this.musicBus) return;
+    const g = this.musicBus.gain;
+    g.cancelScheduledValues(ctx.currentTime);
+    g.setValueAtTime(g.value, ctx.currentTime);
+    g.linearRampToValueAtTime(this.musicVol * amount, ctx.currentTime + 0.08);
+    g.setTargetAtTime(this.musicVol, ctx.currentTime + sec, 0.6);
   }
 }
 

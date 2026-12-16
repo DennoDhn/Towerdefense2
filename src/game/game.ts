@@ -7,8 +7,9 @@ import type { DmgType, EnemyId, TargetMode, TowerId, WaveDef } from '../data/typ
 import { Path } from './path';
 import { ABILITIES, BASE_LIVES, type GameConfig } from './config';
 import type {
-  AbilityId, Barricade, Enemy, FxEvent, PendingStrike, Projectile, ProjKind, Tower, Zone,
+  AbilityId, Barricade, Drone, Enemy, FxEvent, PendingStrike, Projectile, ProjKind, Telegraph, Tower, Zone,
 } from './types';
+import type { BossAbility, TowerDef } from '../data/types';
 
 export const DT = 1 / 60;
 export const PAD_RADIUS = 40;
@@ -34,6 +35,8 @@ export interface RunStats {
   killsByType: Partial<Record<EnemyId, number>>;
   dmgByTower: Partial<Record<TowerId, number>>;
   sold: number;
+  synergies: number;
+  bossInterrupts: number;
 }
 
 export interface SavedTower { type: TowerId; pad: number; level: number; spec: number; mode: TargetMode; xp: number; kills: number; dmg: number }
@@ -52,6 +55,13 @@ export interface RunSnapshot {
 }
 
 const RANK_XP = [6, 18, 45];
+/** towers spot cloaked enemies only within this distance (squared) unless a Leitstand reveals them */
+export const STEALTH_SIGHT2 = 150 * 150;
+/** accumulated stun (s) during a boss warning that cancels the attack */
+export const INTERRUPT_STUN = 0.35;
+/** damage-over-time sources (kept out of the plain Enemy object so snapshots stay small) */
+const burnSrc = new WeakMap<Enemy, Tower>();
+const toxSrc = new WeakMap<Enemy, Tower>();
 
 export class Game {
   readonly cfg: GameConfig;
@@ -71,12 +81,14 @@ export class Game {
   zones: Zone[] = [];
   barricades: Barricade[] = [];
   strikes: PendingStrike[] = [];
+  drones: Drone[] = [];
+  telegraphs: Telegraph[] = [];
   fx: FxEvent[] = [];
   spawners: ActiveSpawner[] = [];
   cds: Record<AbilityId, number> = { airstrike: 0, emp: 0, barricade: 0 };
   stats: RunStats = {
     kills: 0, bossKills: 0, goldEarned: 0, towersBuilt: 0, specs: 0, abilitiesUsed: 0, leaks: 0,
-    maxRank: 0, earlyCalls: 0, killsByType: {}, dmgByTower: {}, sold: 0,
+    maxRank: 0, earlyCalls: 0, killsByType: {}, dmgByTower: {}, sold: 0, synergies: 0, bossInterrupts: 0,
   };
   /** waves fully completed (field cleared after them) */
   cleared = 0;
@@ -208,6 +220,9 @@ export class Game {
       slow: 0, slowT: 0, brittle: 0, burnDps: 0, burnT: 0, stunT: 0, shredT: 0, hitFlash: 0,
       bossT: def.boss?.spawn?.every ?? 0, phase: 0, anim: this.rng.next() * 10, healT: 0, blocked: false,
       remain: p.length - d, spawnFade: parent ? 1 : 0,
+      toxDps: 0, toxT: 0, contagion: false, corrode: 0, corrodeT: 0, mark: 0, revealed: false,
+      burrowT: def.burrow ? def.burrow.every * this.rng.range(0.6, 1) : 0, burrowed: false,
+      abilT: def.boss?.abilities?.map((a) => a.first) ?? [], chargeT: 0, reactT: 0, revealT: 0,
     };
     p.sample(d, this.tmp);
     e.x = this.tmp.x;
@@ -255,18 +270,24 @@ export class Game {
     const cost = this.towerCost(type);
     if (this.gold < cost) return null;
     this.gold -= cost;
-    const def = TOWERS[type];
-    const p = this.cfg.map.pads[pad];
-    const t: Tower = {
-      uid: this.uid++, def, type, pad, x: p.x, y: p.y, level: 0, spec: -1, stats: def.levels[0],
-      angle: -Math.PI / 2, cooldown: 0.3, target: null, retarget: 0, mode: def.defaultTarget,
-      spin: 0, recoil: 0, flash: 0, firing: false, xp: 0, rank: 0, kills: 0, dmgDealt: 0, pulses: 0,
-      barrel: 0, buildAnim: 0, napalmT: 0,
-    };
+    const t = this.makeTower(TOWERS[type], pad, 0, -1);
+    t.cooldown = 0.3;
+    t.buildAnim = 0;
     this.towers[pad] = t;
     this.stats.towersBuilt++;
-    this.fx.push({ t: 'build', x: p.x, y: p.y, tower: t });
+    this.fx.push({ t: 'build', x: t.x, y: t.y, tower: t });
     return t;
+  }
+
+  private makeTower(def: TowerDef, pad: number, level: number, spec: number): Tower {
+    const p = this.cfg.map.pads[pad];
+    return {
+      uid: this.uid++, def, type: def.id, pad, x: p.x, y: p.y, level, spec,
+      stats: level >= 3 ? def.specs[spec] : def.levels[level],
+      angle: -Math.PI / 2, cooldown: 0, target: null, retarget: 0, mode: def.defaultTarget,
+      spin: 0, recoil: 0, flash: 0, firing: false, xp: 0, rank: 0, kills: 0, dmgDealt: 0, pulses: 0,
+      barrel: 0, buildAnim: 1, napalmT: 0, disabled: 0, bDmg: 1, bRate: 1, bRange: 1, jam: 1, heat: [], beamTargets: [],
+    };
   }
 
   upgrade(t: Tower, spec = 0): boolean {
@@ -283,6 +304,8 @@ export class Game {
       t.stats = t.def.specs[spec];
       this.stats.specs++;
       if (t.spec === 0 && t.type === 'bolzer') t.mode = 'strong';
+      t.heat.length = 0;
+      t.beamTargets.length = 0;
     }
     t.buildAnim = 0;
     this.fx.push({ t: 'upgrade', x: t.x, y: t.y, tower: t });
@@ -302,11 +325,11 @@ export class Game {
 
   /** damage multiplier from meta mastery + veteran rank */
   towerDmgMult(t: Tower): number {
-    return this.cfg.meta.dmg[t.type] * (1 + t.rank * 0.07);
+    return (this.cfg.meta.dmg[t.type] ?? 1) * (1 + t.rank * 0.07) * t.bDmg;
   }
 
   towerRange(t: Tower): number {
-    return t.stats.range * (1 + t.rank * 0.03);
+    return t.stats.range * (1 + t.rank * 0.03) * t.bRange;
   }
 
   // ───────────────────────────── abilities ─────────────────────────────
@@ -393,8 +416,10 @@ export class Game {
     this.updateTowers(dt);
     this.updateProjectiles(dt);
     this.updateZones(dt);
+    this.updateDrones(dt);
     this.updateStrikes(dt);
     this.updateBarricades(dt);
+    this.updateTelegraphs(dt);
     // cleanup
     if (this.enemies.some((e) => !e.alive)) this.enemies = this.enemies.filter((e) => e.alive);
     if (this.boss && !this.boss.alive) {
@@ -418,6 +443,7 @@ export class Game {
       this.addGold(bonus);
       this.fx.push({ t: 'waveclear', n: this.cleared, bonus });
       this.projectiles.length = 0;
+      this.telegraphs.length = 0;
       if (!this.hasNextWave) {
         this.phase = 'victory';
         this.fx.push({ t: 'victory' });
@@ -438,8 +464,24 @@ export class Game {
       // status effects
       if (e.burnT > 0) {
         e.burnT -= dt;
-        this.applyDot(e, e.burnDps * dt);
+        this.applyDot(e, e.burnDps * dt, 'fire', burnSrc.get(e) ?? null);
         if (!e.alive) continue;
+      }
+      if (e.toxT > 0) {
+        e.toxT -= dt;
+        this.applyDot(e, e.toxDps * dt, 'toxic', toxSrc.get(e) ?? null);
+        if (!e.alive) continue;
+      }
+      if (e.corrodeT > 0) { e.corrodeT -= dt; if (e.corrodeT <= 0) e.corrode = 0; }
+      if (e.reactT > 0) e.reactT -= dt;
+      if (e.revealT > 0) e.revealT -= dt;
+      if (e.def.burrow) {
+        e.burrowT -= dt;
+        if (e.burrowT <= 0) {
+          e.burrowed = !e.burrowed;
+          e.burrowT = e.burrowed ? e.def.burrow.dur : e.def.burrow.every;
+          this.fx.push({ t: 'burrow', e, down: e.burrowed });
+        }
       }
       if (e.slowT > 0) e.slowT -= dt;
       if (e.shredT > 0) e.shredT -= dt;
@@ -464,6 +506,8 @@ export class Game {
       // movement
       let sp = e.speed * e.speedMult;
       if (e.slowT > 0) sp *= 1 - e.slow;
+      if (e.burrowed) sp *= 1.35;
+      if (e.chargeT > 0) { e.chargeT -= dt; sp *= 2; }
       if (e.stunT > 0) { e.stunT -= dt; sp = 0; }
       e.blocked = false;
       if (!e.def.flying && this.barricades.length) {
@@ -512,6 +556,15 @@ export class Game {
         }
       }
     }
+    if (b.abilities && !e.burrowed) {
+      for (let i = 0; i < b.abilities.length; i++) {
+        e.abilT[i] -= dt;
+        if (e.abilT[i] <= 0) {
+          e.abilT[i] = b.abilities[i].every;
+          this.startBossAbility(e, b.abilities[i]);
+        }
+      }
+    }
     if (b.phases && e.phase < b.phases.length) {
       const ph = b.phases[e.phase];
       if (e.hp / e.maxHp <= ph.at) {
@@ -528,24 +581,133 @@ export class Game {
     }
   }
 
-  private applyDot(e: Enemy, amount: number) {
-    // burning ignores armor and shields partially
-    let dmg = amount;
+  private startBossAbility(e: Enemy, ab: BossAbility) {
+    let x = e.x, y = e.y, r = ab.radius ?? e.def.size * 1.6;
+    if (ab.kind === 'disable') {
+      // aim at the most valuable cluster of towers the boss can "see"
+      let best = -1;
+      for (const t of this.towers) {
+        if (!t || dist2(t.x, t.y, e.x, e.y) > 520 * 520) continue;
+        let v = 0;
+        for (const o of this.towers) if (o && dist2(o.x, o.y, t.x, t.y) < r * r) v += investedCost(o.def, o.level, o.spec) + o.dmgDealt * 0.002;
+        if (v > best) { best = v; x = t.x; y = t.y; }
+      }
+      if (best < 0) return;
+    }
+    const tg: Telegraph = { kind: ab.kind, x, y, r, t: 0, T: ab.warn, boss: e, dur: ab.dur ?? 0, name: ab.name, stun: 0 };
+    this.telegraphs.push(tg);
+    this.fx.push({ t: 'telegraph', tg });
+  }
+
+  private updateTelegraphs(dt: number) {
+    for (let i = this.telegraphs.length - 1; i >= 0; i--) {
+      const tg = this.telegraphs[i];
+      const b = tg.boss;
+      tg.t += dt;
+      if (b.stunT > 0) tg.stun += dt;
+      if (tg.kind === 'charge' || tg.kind === 'ward') { tg.x = b.x; tg.y = b.y; }
+      if (!b.alive) { this.telegraphs.splice(i, 1); continue; }
+      if (tg.t < tg.T) continue;
+      this.telegraphs.splice(i, 1);
+      if (tg.stun >= INTERRUPT_STUN) {
+        // bosses stunned long enough during the warning lose their attack: rewards EMP / stun timing
+        this.stats.bossInterrupts++;
+        this.fx.push({ t: 'synergy', x: b.x, y: b.y - b.def.size - 20, name: 'Unterbrochen!', color: '#8fe0ff' });
+        continue;
+      }
+      if (tg.kind === 'disable' || tg.kind === 'quake') {
+        for (const t of this.towers) {
+          if (!t || dist2(t.x, t.y, tg.x, tg.y) > tg.r * tg.r) continue;
+          t.disabled = Math.max(t.disabled, tg.dur);
+          this.fx.push({ t: 'disabled', tower: t });
+        }
+      } else if (tg.kind === 'charge') {
+        b.chargeT = tg.dur;
+      } else if (tg.kind === 'ward') {
+        for (const o of this.enemies) {
+          if (!o.alive || dist2(o.x, o.y, tg.x, tg.y) > tg.r * tg.r) continue;
+          const v = o.maxHp * (o === b ? 0.04 : o.def.boss ? 0.12 : 0.28);
+          o.shield += v;
+          o.maxShield = Math.max(o.maxShield, o.shield);
+          o.shieldDelay = 1;
+        }
+      }
+      this.fx.push({ t: 'bossability', kind: tg.kind, x: tg.x, y: tg.y, r: tg.r, name: tg.name });
+    }
+  }
+
+  private credit(tower: Tower, dmg: number) {
+    tower.dmgDealt += dmg;
+    this.stats.dmgByTower[tower.type] = (this.stats.dmgByTower[tower.type] ?? 0) + dmg;
+    tower.xp += dmg;
+    const need = investedCost(tower.def, tower.level, tower.spec) * RANK_XP[tower.rank];
+    if (tower.rank < 3 && tower.xp >= need * this.cfg.map.hpMult) {
+      tower.rank++;
+      this.stats.maxRank = Math.max(this.stats.maxRank, tower.rank);
+      this.fx.push({ t: 'rank', tower });
+    }
+  }
+
+  private applyDot(e: Enemy, amount: number, type: 'fire' | 'toxic', src: Tower | null) {
+    // DoTs ignore armor; shields soak them (poison barely scratches a shield)
+    let dmg = amount * (1 + e.mark);
     if (e.shield > 0) {
-      const a = Math.min(e.shield, dmg * 0.5);
+      const mult = type === 'fire' ? 0.5 : 0.3;
+      const a = Math.min(e.shield, dmg * mult);
       e.shield -= a;
-      dmg -= a * 2;
+      dmg -= a / mult;
       if (dmg <= 0) return;
     }
     e.hp -= dmg;
-    if (e.hp <= 0) this.kill(e, null);
+    if (src && this.towers[src.pad] === src) this.credit(src, dmg);
+    if (e.hp <= 0) this.kill(e, src);
+  }
+
+  private react(e: Enemy, name: string, color: string) {
+    this.stats.synergies++;
+    if (e.reactT > 0) return;
+    e.reactT = 0.9;
+    this.fx.push({ t: 'synergy', x: e.x, y: e.y - e.def.size - 12, name, color });
+  }
+
+  /** apply acid: poison + armor corrosion */
+  poison(e: Enemy, t: Tower) {
+    const s = t.stats;
+    if (!e.alive) return;
+    const res = e.def.resist?.toxic ?? 1;
+    const dps = (s.poisonDps ?? 0) * res * this.towerDmgMult(t);
+    if (dps >= e.toxDps || e.toxT < 0.5) { e.toxDps = dps; toxSrc.set(e, t); }
+    e.toxT = Math.max(e.toxT, s.poisonTime ?? 3);
+    if (s.contagion) e.contagion = true;
+    if (s.corrode) {
+      e.corrode = Math.min(Math.max(e.corrode, s.corrodeMax ?? 4), e.corrode + s.corrode);
+      e.corrodeT = 4;
+    }
   }
 
   /** Central damage function. Returns damage dealt to hp. */
   damage(e: Enemy, amount: number, type: DmgType, tower: Tower | null, pierce = 0, bossMult = 1, ignoreResist = false): number {
-    if (!e.alive) return 0;
+    if (!e.alive || e.burrowed) return 0;
     let dmg = amount;
     if (tower) dmg *= this.towerDmgMult(tower);
+    if (e.mark > 0) dmg *= 1 + e.mark;
+    // ── synergies ──
+    if (type === 'cold' && e.burnT > 0 && e.burnDps > 0) {
+      dmg += e.burnDps * 2.5;
+      e.burnT = 0;
+      this.react(e, 'Thermoschock', '#ffd0a0');
+    } else if (type === 'fire' && e.toxT > 0.2 && e.reactT <= 0) {
+      const boom = e.toxDps * 2.2;
+      e.toxT = 0;
+      this.react(e, 'Verpuffung', '#b6ff5c');
+      this.explode(e.x, e.y, 58, boom, 'fire', tower, false, false);
+      if (!e.alive) return 0;
+    } else if (type === 'energy' && e.slowT > 0) {
+      dmg *= 1.35;
+      if (e.reactT <= 0) this.react(e, 'Supraleitung', '#9fe8ff');
+    } else if (type === 'kinetic' && e.corrode >= 4 && e.armor > 0 && e.reactT <= 0 && e.def.armor >= 6) {
+      this.react(e, 'Durchschlag', '#c8ff7a');
+    }
     if (e.def.boss && bossMult !== 1) dmg *= bossMult;
     let res = e.def.resist?.[type] ?? 1;
     if (ignoreResist && res < 1) res = 1;
@@ -553,7 +715,7 @@ export class Game {
     if (e.slowT > 0 && e.brittle > 0) dmg *= 1 + e.brittle;
     if (e.shredT > 0) dmg *= 1.15;
     if (e.shield > 0) {
-      const mult = type === 'energy' ? 2 : type === 'fire' ? 0.5 : 1;
+      const mult = type === 'energy' ? 2 : type === 'fire' ? 0.5 : type === 'toxic' ? 0.3 : 1;
       const absorb = Math.min(e.shield, dmg * mult);
       e.shield -= absorb;
       dmg -= absorb / mult;
@@ -562,22 +724,13 @@ export class Game {
       if (dmg <= 0.001) { e.hitFlash = 0.06; return 0; }
     }
     if (type === 'kinetic' || type === 'explosive') {
-      let armor = e.armor * (e.shredT > 0 ? 0.5 : 1) * (type === 'explosive' ? 0.5 : 1) * (1 - pierce);
+      let armor = Math.max(0, e.armor - e.corrode) * (e.shredT > 0 ? 0.5 : 1) * (type === 'explosive' ? 0.5 : 1) * (1 - pierce);
       if (armor > 0) dmg = Math.max(dmg * 0.15, dmg - armor);
     }
     e.hp -= dmg;
     e.hitFlash = 0.08;
-    if (tower) {
-      tower.dmgDealt += dmg;
-      this.stats.dmgByTower[tower.type] = (this.stats.dmgByTower[tower.type] ?? 0) + dmg;
-      tower.xp += dmg;
-      const need = investedCost(tower.def, tower.level, tower.spec) * RANK_XP[tower.rank];
-      if (tower.rank < 3 && tower.xp >= need * this.cfg.map.hpMult) {
-        tower.rank++;
-        this.stats.maxRank = Math.max(this.stats.maxRank, tower.rank);
-        this.fx.push({ t: 'rank', tower });
-      }
-    }
+    if (e.def.stealth) e.revealT = 1.2;
+    if (tower) this.credit(tower, dmg);
     if (e.hp <= 0) this.kill(e, tower);
     return dmg;
   }
@@ -594,6 +747,16 @@ export class Game {
     if (tower) tower.kills++;
     this.fx.push({ t: 'death', e });
     if (bounty >= 5) this.fx.push({ t: 'gold', x: e.x, y: e.y - 10, n: bounty });
+    if (e.contagion && e.toxT > 0) {
+      const src = toxSrc.get(e);
+      for (const o of this.enemies) {
+        if (o === e || !o.alive || o.def.flying || dist2(o.x, o.y, e.x, e.y) > 85 * 85) continue;
+        if (o.toxDps < e.toxDps) { o.toxDps = e.toxDps; if (src) toxSrc.set(o, src); }
+        o.toxT = Math.max(o.toxT, 2.5);
+        o.contagion = true;
+      }
+      this.fx.push({ t: 'splat', x: e.x, y: e.y, r: 85 });
+    }
     if (e.def.split) {
       for (let i = 0; i < e.def.split.count; i++) {
         const m = this.spawnEnemy(e.def.split.id, e.path, Math.max(0, e.d - 8 + i * 6), this.wave - 1, e);
@@ -614,9 +777,10 @@ export class Game {
     let best: Enemy | null = null;
     let bestV = Infinity;
     for (const e of this.enemies) {
-      if (!e.alive || e.spawnFade < 0.3 || !this.canTarget(t, e)) continue;
+      if (!e.alive || e.spawnFade < 0.3 || e.burrowed || !this.canTarget(t, e)) continue;
       const d2 = dist2(t.x, t.y, e.x, e.y);
       if (d2 > r2 || d2 < m2) continue;
+      if (e.def.stealth && !e.revealed && d2 > STEALTH_SIGHT2) continue;
       let v: number;
       switch (t.mode) {
         case 'first': v = e.remain; break;
@@ -630,18 +794,55 @@ export class Game {
   }
 
   private validTarget(t: Tower, e: Enemy | null, range: number, minRange = 0): boolean {
-    if (!e || !e.alive) return false;
+    if (!e || !e.alive || e.burrowed) return false;
     const d2 = dist2(t.x, t.y, e.x, e.y);
+    if (e.def.stealth && !e.revealed && d2 > STEALTH_SIGHT2) return false;
     return d2 <= range * range && d2 >= minRange * minRange;
   }
 
+  /** auras, jamming and stealth detection – recomputed every tick */
+  private updateAuras() {
+    for (const e of this.enemies) { e.revealed = e.revealT > 0; e.mark = 0; }
+    for (const t of this.towers) if (t) { t.bDmg = 1; t.bRate = 1; t.bRange = 1; t.jam = 1; }
+    for (const s of this.towers) {
+      if (!s || s.def.kind !== 'support' || s.disabled > 0) continue;
+      const st = s.stats;
+      const r2 = st.range * st.range;
+      for (const t of this.towers) {
+        if (!t || t === s || t.def.kind === 'support' || dist2(t.x, t.y, s.x, s.y) > r2) continue;
+        t.bDmg = Math.max(t.bDmg, 1 + (st.auraDmg ?? 0));
+        t.bRate = Math.max(t.bRate, 1 + (st.auraRate ?? 0));
+        t.bRange = Math.max(t.bRange, 1 + (st.auraRange ?? 0));
+      }
+      for (const e of this.enemies) {
+        if (!e.alive || dist2(e.x, e.y, s.x, s.y) > r2) continue;
+        e.revealed = true;
+        if (st.mark) e.mark = Math.max(e.mark, st.mark);
+      }
+    }
+    for (const e of this.enemies) {
+      const j = e.def.jammer;
+      if (!j || !e.alive || e.burrowed) continue;
+      const r2 = j.radius * j.radius;
+      for (const t of this.towers) if (t && dist2(t.x, t.y, e.x, e.y) < r2) t.jam = Math.min(t.jam, j.mult);
+    }
+  }
+
   private updateTowers(dt: number) {
+    this.updateAuras();
     for (const t of this.towers) {
       if (!t) continue;
       t.buildAnim = Math.min(1, t.buildAnim + dt * 2.5);
       t.recoil = Math.max(0, t.recoil - dt * 6);
       t.flash = Math.max(0, t.flash - dt);
-      t.cooldown = Math.max(-DT, t.cooldown - dt);
+      if (t.disabled > 0) {
+        t.disabled -= dt;
+        t.firing = false;
+        t.spin = Math.max(0, t.spin - dt);
+        for (let i = 0; i < t.heat.length; i++) t.heat[i] = 0;
+        continue;
+      }
+      t.cooldown = Math.max(-DT, t.cooldown - dt * t.bRate * t.jam);
       const s = t.stats;
       const range = this.towerRange(t);
       t.retarget -= dt;
@@ -659,6 +860,9 @@ export class Game {
         case 'tesla': this.towerTesla(t, tg, dt); break;
         case 'frost': this.towerFrost(t, dt); break;
         case 'mortar': this.towerMortar(t, tg, dt); break;
+        case 'laser': this.towerLaser(t, dt); break;
+        case 'acid': this.towerAcid(t, tg, dt); break;
+        case 'drone': case 'support': break;
       }
     }
   }
@@ -745,7 +949,7 @@ export class Game {
     const cone = s.cone ?? 0.4;
     const r2 = range * range;
     for (const e of this.enemies) {
-      if (!e.alive || e.def.flying) continue;
+      if (!e.alive || e.def.flying || e.burrowed) continue;
       const d2 = dist2(t.x, t.y, e.x, e.y);
       if (d2 > (range + e.def.size) ** 2) continue;
       const a = Math.atan2(e.y - t.y, e.x - t.x);
@@ -757,7 +961,7 @@ export class Game {
       let res = e.def.resist?.fire ?? 1;
       if (s.ignoreResist && res < 1) res = 1;
       const dps = (s.burnDps ?? 0) * res * this.towerDmgMult(t);
-      if (dps >= e.burnDps || e.burnT < 0.5) e.burnDps = dps;
+      if (dps >= e.burnDps || e.burnT < 0.5) { e.burnDps = dps; burnSrc.set(e, t); }
       e.burnT = Math.max(e.burnT, s.burnTime ?? 2);
     }
     if (s.napalm) {
@@ -886,6 +1090,145 @@ export class Game {
     this.fx.push({ t: 'launch', x: t.x, y: t.y, kind: 'mortar' });
   }
 
+  private towerLaser(t: Tower, dt: number) {
+    const s = t.stats;
+    const n = s.beams ?? 1;
+    const range = this.towerRange(t);
+    while (t.beamTargets.length < n) { t.beamTargets.push(null); t.heat.push(0); }
+    let any = false;
+    for (let i = 0; i < n; i++) {
+      let e = t.beamTargets[i];
+      if (!this.validTarget(t, e, range)) {
+        e = null;
+        if (i === 0) e = t.target;
+        else {
+          // nearest other enemy not already lased
+          let bd = range * range;
+          for (const o of this.enemies) {
+            if (!o.alive || o.burrowed || !this.canTarget(t, o) || t.beamTargets.includes(o)) continue;
+            if (o.def.stealth && !o.revealed) continue;
+            const d = dist2(t.x, t.y, o.x, o.y);
+            if (d < bd) { bd = d; e = o; }
+          }
+        }
+        if (e !== t.beamTargets[i]) t.heat[i] = 0;
+        t.beamTargets[i] = e;
+      }
+      if (e) any = true;
+    }
+    const main = t.beamTargets.find((e) => e) ?? null;
+    if (!main) { for (let i = 0; i < n; i++) t.heat[i] = Math.max(0, t.heat[i] - dt); return; }
+    this.aim(t, main, dt, 10);
+    t.firing = any;
+    const rampT = s.rampTime ?? 2.5;
+    for (let i = 0; i < n; i++) if (t.beamTargets[i]) t.heat[i] = Math.min(1, t.heat[i] + dt / rampT);
+    if (t.cooldown > 0) return;
+    t.cooldown += 0.1;
+    for (let i = 0; i < n; i++) {
+      const e = t.beamTargets[i];
+      if (!e) continue;
+      const mult = 1 + ((s.ramp ?? 1) - 1) * t.heat[i] * t.heat[i];
+      this.damage(e, s.dmg * 0.1 * mult, 'energy', t);
+      if (!e.alive) { t.beamTargets[i] = null; t.heat[i] *= 0.5; }
+    }
+  }
+
+  private towerAcid(t: Tower, tg: Enemy | null, dt: number) {
+    const s = t.stats;
+    if (!tg) return;
+    const aimed = this.aim(t, tg, dt, 6);
+    if (!aimed || t.cooldown > 0) return;
+    t.cooldown += 1 / s.rate;
+    t.recoil = 1;
+    t.flash = 0.1;
+    const T = 0.55;
+    const p = this.paths[tg.path];
+    let sp = tg.speed * tg.speedMult * (tg.slowT > 0 ? 1 - tg.slow : 1);
+    if (tg.stunT > 0 || tg.blocked) sp = 0;
+    p.sample(Math.min(p.length, tg.d + sp * T), this.tmp);
+    const m = this.muzzle(t, 24);
+    const pr = this.fireProjectile('glob', t, m.x, m.y, null, s.dmg, s.splash ?? 40, 0);
+    pr.tx = this.tmp.x + (tg.x - this.tmp.x) * 0.2; pr.ty = this.tmp.y + (tg.y - this.tmp.y) * 0.2; pr.T = T;
+    this.fx.push({ t: 'launch', x: m.x, y: m.y, kind: 'acid' });
+  }
+
+  private updateDrones(dt: number) {
+    // sync drone count with towers
+    const counts = new Map<Tower, number>();
+    for (let i = this.drones.length - 1; i >= 0; i--) {
+      const d = this.drones[i];
+      const t = d.tower;
+      if (this.towers[t.pad] !== t || (t.stats.drones ?? 0) <= (counts.get(t) ?? 0)) { this.drones.splice(i, 1); continue; }
+      counts.set(t, (counts.get(t) ?? 0) + 1);
+    }
+    for (const t of this.towers) {
+      if (!t || t.def.kind !== 'drone') continue;
+      const want = t.stats.drones ?? 0;
+      for (let c = counts.get(t) ?? 0; c < want; c++) {
+        this.drones.push({ tower: t, i: c, x: t.x, y: t.y, a: t.angle, vx: 0, vy: 0, target: null, cd: 0.4 + c * 0.2, retarget: 0 });
+      }
+    }
+    const tm = this.time;
+    for (const d of this.drones) {
+      const t = d.tower;
+      const s = t.stats;
+      const range = this.towerRange(t);
+      d.retarget -= dt;
+      const ok = d.target && d.target.alive && !d.target.burrowed && dist2(d.target.x, d.target.y, t.x, t.y) < range * range
+        && (!s.bombs || !d.target.def.flying);
+      if (!ok || d.retarget <= 0) {
+        d.retarget = 0.4;
+        let best: Enemy | null = null, bv = Infinity;
+        if (t.disabled <= 0) for (const e of this.enemies) {
+          if (!e.alive || e.burrowed || e.spawnFade < 0.3 || (s.bombs && e.def.flying)) continue;
+          if (dist2(e.x, e.y, t.x, t.y) > range * range) continue;
+          if (e.def.stealth && !e.revealed && dist2(e.x, e.y, d.x, d.y) > 70 * 70) continue;
+          // spread drones over targets: prefer close-to-exit, penalise targets other drones already took
+          let v = e.remain + dist2(e.x, e.y, d.x, d.y) * 0.002;
+          for (const o of this.drones) if (o !== d && o.target === e) v += 120;
+          if (t.mode === 'strong') v = -(e.hp + e.shield) + (v - e.remain);
+          if (v < bv) { bv = v; best = e; }
+        }
+        d.target = best;
+      }
+      const n = Math.max(1, s.drones ?? 1);
+      let gx: number, gy: number;
+      const tg = d.target;
+      if (tg && t.disabled <= 0) {
+        const oa = tm * 1.6 + (d.i / n) * TAU;
+        const orbit = s.bombs ? 8 : 62;
+        gx = tg.x + Math.cos(oa) * orbit; gy = tg.y + Math.sin(oa) * orbit;
+      } else {
+        const oa = tm * 0.9 + (d.i / n) * TAU;
+        gx = t.x + Math.cos(oa) * 34; gy = t.y + Math.sin(oa) * 34;
+      }
+      const dx = gx - d.x, dy = gy - d.y;
+      const dd = Math.hypot(dx, dy) || 1;
+      const spd = (s.droneSpeed ?? 200) * Math.min(1, dd / 40 + 0.35);
+      const k = Math.min(1, dt * 5);
+      d.vx += ((dx / dd) * spd - d.vx) * k;
+      d.vy += ((dy / dd) * spd - d.vy) * k;
+      d.x += d.vx * dt; d.y += d.vy * dt;
+      const face = tg && !s.bombs ? Math.atan2(tg.y - d.y, tg.x - d.x) : Math.atan2(d.vy, d.vx);
+      d.a = rotateTowards(d.a, face, 8 * dt);
+      d.cd -= dt * t.bRate * t.jam;
+      if (!tg || t.disabled > 0 || d.cd > 0) continue;
+      const dist = Math.sqrt(dist2(tg.x, tg.y, d.x, d.y));
+      if (s.bombs) {
+        if (dist > 30) continue;
+        d.cd = 1 / s.rate;
+        const b = this.fireProjectile('bomb', t, d.x, d.y, null, s.dmg, s.splash ?? 55, 0);
+        b.tx = tg.x; b.ty = tg.y; b.T = 0.35;
+      } else {
+        if (dist > 115) continue;
+        d.cd = 1 / s.rate;
+        this.damage(tg, s.dmg, 'kinetic', t, s.pierce ?? 0);
+        this.fx.push({ t: 'tracer', x1: d.x, y1: d.y, x2: tg.x, y2: tg.y, heavy: false });
+        this.fx.push({ t: 'shot', tower: t, x: d.x, y: d.y, a: d.a });
+      }
+    }
+  }
+
   private fireProjectile(kind: ProjKind, t: Tower | null, x: number, y: number, tg: Enemy | null, dmg: number, splash: number, speed: number): Projectile {
     const p: Projectile = {
       kind, alive: true, x, y, sx: x, sy: y, tx: tg ? tg.x : x, ty: tg ? tg.y : y, vx: 0, vy: 0,
@@ -901,7 +1244,25 @@ export class Game {
       if (!p.alive) continue;
       p.t += dt;
       if (p.t < 0) continue;
-      if (p.kind === 'shell' || p.kind === 'bomblet') {
+      if (p.kind === 'glob') {
+        const f = Math.min(1, p.t / p.T);
+        p.x = p.sx + (p.tx - p.sx) * f;
+        p.y = p.sy + (p.ty - p.sy) * f;
+        if (f >= 1) {
+          p.alive = false;
+          const tw = p.tower;
+          const rr = p.splash;
+          for (const e of this.enemies) {
+            if (!e.alive || e.def.flying || e.burrowed) continue;
+            if (dist2(p.x, p.y, e.x, e.y) > (rr + e.def.size * 0.5) ** 2) continue;
+            this.damage(e, p.dmg, 'toxic', tw);
+            if (tw) this.poison(e, tw);
+          }
+          this.fx.push({ t: 'splat', x: p.x, y: p.y, r: rr });
+        }
+        continue;
+      }
+      if (p.kind === 'shell' || p.kind === 'bomblet' || p.kind === 'bomb') {
         const f = Math.min(1, p.t / p.T);
         p.x = p.sx + (p.tx - p.sx) * f;
         p.y = p.sy + (p.ty - p.sy) * f;
@@ -910,15 +1271,15 @@ export class Game {
           const tw = p.tower;
           const st = tw?.stats;
           if (p.kind === 'shell' && st?.bomblets) {
-            this.explode(p.x, p.y, p.splash * 0.7, p.dmg * 0.5, 'explosive', tw, false, false);
+            this.explode(p.x, p.y, p.splash * 0.7, p.dmg * 0.6, 'explosive', tw, false, false);
             for (let i = 0; i < st.bomblets; i++) {
               const ang = (i / st.bomblets) * TAU + this.rng.range(-0.3, 0.3);
-              const r = this.rng.range(45, 80);
-              const b = this.fireProjectile('bomblet', tw, p.x, p.y, null, p.dmg * 0.55, 52, 0);
+              const r = this.rng.range(30, 62);
+              const b = this.fireProjectile('bomblet', tw, p.x, p.y, null, p.dmg * 0.6, 52, 0);
               b.tx = p.x + Math.cos(ang) * r; b.ty = p.y + Math.sin(ang) * r; b.T = this.rng.range(0.25, 0.45);
             }
           } else {
-            this.explode(p.x, p.y, p.splash, p.dmg, 'explosive', tw, p.kind === 'shell', false, st?.stun);
+            this.explode(p.x, p.y, p.splash, p.dmg, 'explosive', tw, p.kind === 'shell', false, p.kind === 'bomb' ? undefined : st?.stun);
           }
         }
         continue;
@@ -965,7 +1326,7 @@ export class Game {
   explode(x: number, y: number, r: number, dmg: number, type: DmgType, tower: Tower | null, big: boolean, hitsAir: boolean, stun?: number, bossMult = 1) {
     const r2 = r * r;
     for (const e of this.enemies) {
-      if (!e.alive) continue;
+      if (!e.alive || e.burrowed) continue;
       if (e.def.flying && !hitsAir) continue;
       const d2 = dist2(x, y, e.x, e.y);
       const rr = r + e.def.size * 0.5;
@@ -989,7 +1350,7 @@ export class Game {
       if (z.t <= 0) { this.zones.splice(i, 1); continue; }
       const r2 = z.r * z.r;
       for (const e of this.enemies) {
-        if (!e.alive || e.def.flying) continue;
+        if (!e.alive || e.def.flying || e.burrowed) continue;
         if (dist2(z.x, z.y, e.x, e.y) < r2) this.damage(e, z.dps * dt, 'fire', z.tower, 0, 1, true);
       }
     }
@@ -1030,18 +1391,15 @@ export class Game {
     this.lives = s.lives;
     this.maxLives = s.maxLives;
     this.cds = { ...s.cds };
-    this.stats = s.stats;
+    this.stats = { ...this.stats, ...s.stats };
     this.time = s.time;
     for (const st of s.towers) {
       const def = TOWERS[st.type];
       const p = this.cfg.map.pads[st.pad];
       if (!p) continue;
-      const t: Tower = {
-        uid: this.uid++, def, type: st.type, pad: st.pad, x: p.x, y: p.y, level: st.level, spec: st.spec,
-        stats: st.level >= 3 ? def.specs[st.spec] : def.levels[st.level], angle: -Math.PI / 2, cooldown: 0,
-        target: null, retarget: 0, mode: st.mode, spin: 0, recoil: 0, flash: 0, firing: false, xp: st.xp, rank: 0,
-        kills: st.kills, dmgDealt: st.dmg, pulses: 0, barrel: 0, buildAnim: 1, napalmT: 0,
-      };
+      if (!def) continue;
+      const t = this.makeTower(def, st.pad, st.level, st.spec);
+      t.mode = st.mode; t.xp = st.xp; t.kills = st.kills; t.dmgDealt = st.dmg;
       // recompute rank
       while (t.rank < 3 && t.xp >= investedCost(def, t.level, t.spec) * RANK_XP[t.rank] * this.cfg.map.hpMult) t.rank++;
       this.towers[st.pad] = t;

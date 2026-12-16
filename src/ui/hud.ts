@@ -33,11 +33,34 @@ function statLine(s: TowerStats, prev?: TowerStats, air?: boolean): HTMLElement 
   const row = h('div', { class: 'stat-row' });
   const add = (label: string, v: number, pv: number | undefined, fmt = (n: number) => String(Math.round(n * 10) / 10)) => {
     const up = pv !== undefined && v > pv + 1e-6;
-    row.append(h('span', null, label + ' ', h('b', { class: up ? 'up' : '' }, fmt(v) + (up ? ' ▲' : ''))));
+    const down = pv !== undefined && v < pv - 1e-6;
+    row.append(h('span', null, label + ' ', h('b', { class: up ? 'up' : down ? 'down' : '' }, fmt(v) + (up ? ' ▲' : down ? ' ▼' : ''))));
   };
-  add('Schaden', s.dmg, prev?.dmg);
-  add('Rate', s.rate, prev?.rate, (n) => `${Math.round(n * 10) / 10}/s`);
+  const pct = (n: number) => `+${Math.round(n * 100)}%`;
+  if (s.auraDmg !== undefined) {
+    add('Radius', s.range, prev?.range, (n) => String(Math.round(n)));
+    add('Schaden', s.auraDmg, prev?.auraDmg, pct);
+    if (s.auraRate) add('Feuerrate', s.auraRate, prev?.auraRate, pct);
+    if (s.auraRange) add('Reichweite', s.auraRange, prev?.auraRange, pct);
+    if (s.mark) add('Markierung', s.mark, prev?.mark, pct);
+    row.append(h('span', null, 'Deckt ', h('b', null, 'Tarnung auf')));
+    return row;
+  }
+  if (s.ramp) {
+    add('Strahl', s.dmg, prev?.dmg, (n) => `${Math.round(n)}/s`);
+    add('Aufheizen', s.ramp, prev?.ramp, (n) => `×${Math.round(n * 10) / 10}`);
+    if (s.beams) add('Strahlen', s.beams, prev?.beams);
+  } else if (s.drones) {
+    add('Drohnen', s.drones, prev?.drones);
+    add('Schaden', s.dmg, prev?.dmg);
+    add('Rate', s.rate, prev?.rate, (n) => `${Math.round(n * 10) / 10}/s`);
+  } else {
+    add('Schaden', s.dmg, prev?.dmg);
+    add('Rate', s.rate, prev?.rate, (n) => `${Math.round(n * 10) / 10}/s`);
+  }
   add('Reichweite', s.range, prev?.range, (n) => String(Math.round(n)));
+  if (s.poisonDps) add('Gift', s.poisonDps, prev?.poisonDps, (n) => `${Math.round(n)}/s`);
+  if (s.corrodeMax) add('Zersetzung', s.corrodeMax, prev?.corrodeMax, (n) => `−${Math.round(n * 10) / 10}`);
   if (s.splash) add('Fläche', s.splash, prev?.splash, (n) => String(Math.round(n)));
   if (s.chains) add('Sprünge', s.chains, prev?.chains);
   if (s.slow) add('Bremse', s.slow * 100, prev?.slow !== undefined ? prev.slow * 100 : undefined, (n) => `${Math.round(n)}%`);
@@ -66,7 +89,7 @@ export class Hud {
   private sellArmed = false;
   private armed: AbilityId | null = null;
   private abilityHint: HTMLElement | null = null;
-  private last = { gold: -1, lives: -1, wave: -1, phase: '', spawning: false, boss: '', bossHp: -1, prev: '' };
+  private last = { gold: -1, lives: -1, wave: -1, phase: '', spawning: false, boss: '', bossHp: -1, prev: '', count: -1 };
   private hintEl: HTMLElement | null = null;
   private tutorialStep = -1;
   private modal: HTMLElement | null = null;
@@ -149,7 +172,7 @@ export class Hud {
       this.waveEl.textContent = `Welle ${Math.max(1, g.wave)}/${total}`;
       this.updateWaveButton();
       this.updatePreview();
-    } else if (g.phase === 'wave' && !spawning) this.updateWaveButton();
+    } else if (g.phase === 'wave' && (!spawning || g.enemies.length !== L.count)) { L.count = g.enemies.length; this.updateWaveButton(); }
     // abilities
     for (const [id, el] of this.abilityEls) {
       const cd = g.cds[id];
@@ -317,9 +340,9 @@ export class Hud {
     else if (k === 'w') this.armAbility('emp');
     else if (k === 'e') this.armAbility('barricade');
     else if (k === 'p') this.app.setPaused(true);
-    else if (/^[1-7]$/.test(k) && this.radial) {
+    else if (/^[0-9]$/.test(k) && this.radial) {
       const avail = this.availableTowers();
-      const t = avail[Number(k) - 1];
+      const t = avail[k === '0' ? 9 : Number(k) - 1];
       if (t) this.tryBuild(t);
     } else if (k === 'u' && this.panelTower && this.panelTower.level < 2) this.doUpgrade(this.panelTower, 0);
     else if (k === 's' && this.panelTower) this.doSell(this.panelTower, true);
@@ -341,9 +364,14 @@ export class Hud {
     radial.dataset.pad = String(pad);
     radial.dataset.pointer = pointerType;
     const n = towers.length;
-    const R = n <= 4 ? 64 : n <= 6 ? 74 : 82;
+    // up to 8 towers: one ring; more: inner ring of 5 + outer ring
+    const inner = n <= 8 ? n : 5;
     towers.forEach((t, i) => {
-      const a = -Math.PI / 2 + (i / n) * Math.PI * 2;
+      const ring = i < inner ? 0 : 1;
+      const cnt = ring ? n - inner : inner;
+      const k = ring ? i - inner : i;
+      const R = ring ? 124 : n <= 4 ? 64 : n <= 6 ? 74 : n <= 8 ? 82 : 70;
+      const a = -Math.PI / 2 + (k / cnt) * Math.PI * 2 + (ring ? Math.PI / cnt : 0);
       const banned = g.cfg.mods.bannedTowers.includes(t);
       const cost = g.towerCost(t);
       const el = h('button', {
@@ -378,7 +406,7 @@ export class Hud {
     const p = this.g.cfg.map.pads[pad];
     const s = this.app.renderer.worldToScreen(p.x, p.y);
     const fs = parseFloat(getComputedStyle(document.documentElement).fontSize);
-    const R = 6.4 * fs;
+    const R = (this.availableTowers().length > 8 ? 10.2 : 6.4) * fs;
     const x = Math.max(R, Math.min(window.innerWidth - R, s.x));
     const y = Math.max(R + fs * 3, Math.min(window.innerHeight - R, s.y));
     this.radial.style.left = `${x}px`;
@@ -479,7 +507,7 @@ export class Hud {
       t.def.specs.forEach((s, i) => {
         const cost = g.upgradeCost(t, i);
         const el = h('button', { class: 'spec' + (g.gold < cost ? ' poor' : '') + (this.pendingSpec === i ? ' sel' : '') },
-          h('img', { src: tIcon(t.type, 3, i) }), h('b', null, s.name), h('span', null, s.desc), h('div', { class: 'cost' }, this.pendingSpec === i ? `Bestätigen · ${cost}` : String(cost)));
+          h('img', { src: tIcon(t.type, 3, i) }), h('b', null, s.name), h('span', null, s.desc), statLine(s, t.stats), h('div', { class: 'cost' }, this.pendingSpec === i ? `Bestätigen · ${cost}` : String(cost)));
         onTap(el, (e) => {
           if (e.pointerType === 'mouse' || this.pendingSpec === i) this.doUpgrade(t, i);
           else { this.pendingSpec = i; audio.play('click'); this.renderPanel(); }
@@ -490,7 +518,13 @@ export class Hud {
     } else {
       p.append(h('div', { class: 'label', style: 'text-align:center;color:var(--gold)' }, '★ Maximal ausgebaut ★'), h('p', { class: 'muted', style: 'margin:0;font-size:0.75rem' }, t.def.specs[t.spec].desc));
     }
-    if (t.def.kind !== 'frost') {
+    if (t.def.kind === 'support') {
+      let n = 0;
+      for (const o of g.towers) if (o && o !== t && o.def.kind !== 'support' && (o.x - t.x) ** 2 + (o.y - t.y) ** 2 <= t.stats.range ** 2) n++;
+      p.append(h('p', { class: 'muted', style: 'margin:0;font-size:0.78rem' }, n ? `Verstärkt ${n} ${n === 1 ? 'Turm' : 'Türme'} im Umkreis.` : 'Noch keine Türme im Umkreis – baue in der Nähe!'));
+    }
+    if (t.disabled > 0) p.append(h('p', { class: 'warnline' }, `⚡ Lahmgelegt – noch ${Math.ceil(t.disabled)}s`));
+    if (t.def.kind !== 'frost' && t.def.kind !== 'support') {
       const seg = h('div', { class: 'seg' });
       for (const m of ['first', 'last', 'strong', 'close'] as TargetMode[]) {
         const b = h('button', { class: t.mode === m ? 'on' : '' }, MODE_LABEL[m]);

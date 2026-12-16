@@ -6,7 +6,8 @@
 export type SfxName =
   | 'gun' | 'sniper' | 'twin' | 'mg' | 'flame' | 'rocket' | 'boom' | 'bigboom' | 'zap' | 'frost' | 'mortar'
   | 'hit' | 'death' | 'deathbig' | 'coin' | 'build' | 'upgrade' | 'sell' | 'leak' | 'wave' | 'boss' | 'click'
-  | 'error' | 'victory' | 'defeat' | 'shield' | 'emp' | 'whistle' | 'rank' | 'waveclear' | 'select' | 'unlock';
+  | 'error' | 'victory' | 'defeat' | 'shield' | 'emp' | 'whistle' | 'rank' | 'waveclear' | 'select' | 'unlock'
+  | 'laser' | 'acid' | 'splat' | 'drone' | 'warn' | 'thunder' | 'quake' | 'synergy' | 'burrow' | 'charge' | 'ward' | 'stinger';
 
 type Gen = (sr: number) => Float32Array;
 
@@ -455,6 +456,156 @@ const GENS: Record<SfxName, Gen> = {
     }
     addEcho(b, sr, 0.18, 0.3, 2);
     return normalize(b, 0.45);
+  },
+  laser: (sr) => {
+    // seamless humming beam loop: detuned saws through a resonant filter + crackle
+    const len = Math.floor(1.0 * sr), xf = Math.floor(0.2 * sr);
+    const raw = buf(1.2, sr), svf = new SVF();
+    let p1 = 0, p2 = 0, p3 = 0;
+    for (let i = 0; i < raw.length; i++) {
+      const t = i / sr;
+      p1 += 110 / sr; p2 += 110.7 / sr; p3 += 220.4 / sr;
+      const saw = (p1 % 1) * 2 - 1 + (p2 % 1) * 2 - 1 + ((p3 % 1) * 2 - 1) * 0.5;
+      const f = svf.run(saw, fc(900 + Math.sin(t * 2 * Math.PI * 5) * 300, sr), 0.25).band;
+      const crack = rnd() < 0.002 ? noise() * 2 : 0;
+      raw[i] = f * 0.8 + crack * 0.4 + Math.sin(2 * Math.PI * 1760 * t) * 0.04;
+    }
+    const b = buf(1.0, sr);
+    for (let i = 0; i < len; i++) b[i] = raw[i];
+    for (let i = 0; i < xf; i++) { const k = i / xf; b[i] = raw[i] * k + raw[len + i] * (1 - k); }
+    let m = 0;
+    for (let i = 0; i < b.length; i++) m = Math.max(m, Math.abs(b[i]));
+    for (let i = 0; i < b.length; i++) b[i] *= 0.5 / m;
+    return b;
+  },
+  acid: (sr) => {
+    // wet pneumatic "plop"
+    const b = buf(0.35, sr), lp = new LP();
+    let ph = 0;
+    for (let i = 0; i < b.length; i++) {
+      const t = i / sr;
+      ph += (2 * Math.PI * (380 * Math.exp(-t / 0.04) + 120)) / sr;
+      const n = lp.run(noise(), 0.08) * env(t, 0.002, 0.04);
+      b[i] = softclip(Math.sin(ph) * env(t, 0.003, 0.06) * 1.4 + n * 2);
+    }
+    return normalize(b, 0.55);
+  },
+  splat: (sr) => {
+    // sizzling splash
+    const b = buf(0.7, sr), svf = new SVF(), lp = new LP();
+    for (let i = 0; i < b.length; i++) {
+      const t = i / sr;
+      const hiss = svf.run(noise(), fc(5000, sr), 0.6).high * env(t, 0.01, 0.25) * (0.6 + 0.4 * Math.sin(t * 300));
+      const plop = lp.run(noise(), 0.04) * env(t, 0.001, 0.03) * 4;
+      b[i] = hiss * 0.8 + plop;
+    }
+    return normalize(b, 0.4);
+  },
+  drone: (sr) => {
+    // tiny rotary gun burst
+    const b = buf(0.07, sr), svf = new SVF();
+    for (let i = 0; i < b.length; i++) {
+      const t = i / sr;
+      b[i] = svf.run(noise(), fc(3200, sr), 0.6).band * env(t, 0.0005, 0.01) * 3;
+    }
+    return normalize(b, 0.4);
+  },
+  warn: (sr) => {
+    // industrial two-tone klaxon
+    const b = buf(0.9, sr), lp = new LP();
+    let ph = 0;
+    for (let i = 0; i < b.length; i++) {
+      const t = i / sr;
+      const f = (Math.floor(t / 0.22) % 2 ? 392 : 523);
+      ph += (2 * Math.PI * f) / sr;
+      const sq = Math.sign(Math.sin(ph)) * 0.6 + Math.sin(ph * 2) * 0.3;
+      b[i] = lp.run(sq, 0.25) * (t < 0.02 ? t / 0.02 : 1) * Math.max(0, 1 - t / 0.9);
+    }
+    addEcho(b, sr, 0.15, 0.3, 2);
+    return normalize(b, 0.5);
+  },
+  thunder: (sr) => {
+    const b = buf(2.2, sr), lp = new LP(), lp2 = new LP(), svf = new SVF();
+    for (let i = 0; i < b.length; i++) {
+      const t = i / sr;
+      const crack = svf.run(noise(), fc(3000, sr), 0.4).high * env(t, 0.001, 0.05);
+      const rumble = lp2.run(lp.run(noise(), 0.02), 0.05) * env(t, 0.05, 0.7) * (1 + 0.5 * Math.sin(t * 13));
+      b[i] = softclip(crack * 2 + rumble * 14);
+    }
+    return normalize(b, 0.9);
+  },
+  quake: (sr) => {
+    const b = buf(1.6, sr), lp = new LP(), lp2 = new LP();
+    let ph = 0;
+    for (let i = 0; i < b.length; i++) {
+      const t = i / sr;
+      ph += (2 * Math.PI * (38 + Math.sin(t * 20) * 6)) / sr;
+      const r = lp2.run(lp.run(noise(), 0.03), 0.08) * 10;
+      b[i] = softclip((Math.sin(ph) * 1.2 + r) * env(t, 0.04, 0.5));
+    }
+    return normalize(b, 0.95);
+  },
+  synergy: (sr) => {
+    const b = buf(0.6, sr);
+    for (let i = 0; i < b.length; i++) {
+      const t = i / sr;
+      let s = 0;
+      for (const [f, st] of [[880, 0], [1320, 0.04], [1760, 0.08]] as [number, number][]) {
+        const tk = t - st;
+        if (tk > 0) s += Math.sin(2 * Math.PI * f * tk + Math.sin(2 * Math.PI * f * 2 * tk) * 0.6) * env(tk, 0.002, 0.18);
+      }
+      b[i] = s * 0.4;
+    }
+    addEcho(b, sr, 0.09, 0.3, 2);
+    return normalize(b, 0.35);
+  },
+  burrow: (sr) => {
+    const b = buf(0.5, sr), lp = new LP();
+    for (let i = 0; i < b.length; i++) {
+      const t = i / sr;
+      const grit = lp.run(noise(), 0.15) * (rnd() < 0.08 ? 3 : 1);
+      b[i] = grit * env(t, 0.02, 0.15);
+    }
+    return normalize(b, 0.45);
+  },
+  charge: (sr) => {
+    // diesel roar ramping up
+    const b = buf(1.1, sr), lp = new LP();
+    let ph = 0;
+    for (let i = 0; i < b.length; i++) {
+      const t = i / sr;
+      const f = 45 + t * 70;
+      ph += (2 * Math.PI * f) / sr;
+      const saw = ((ph / (2 * Math.PI)) % 1) * 2 - 1;
+      b[i] = softclip(lp.run(saw + noise() * 0.3, 0.12) * 2.5) * env(t, 0.1, 0.5);
+    }
+    return normalize(b, 0.75);
+  },
+  ward: (sr) => {
+    const b = buf(0.9, sr);
+    let ph = 0;
+    for (let i = 0; i < b.length; i++) {
+      const t = i / sr;
+      ph += (2 * Math.PI * (300 + t * 900)) / sr;
+      b[i] = (Math.sin(ph) + Math.sin(ph * 1.5) * 0.4) * env(t, 0.05, 0.3);
+    }
+    addEcho(b, sr, 0.12, 0.35, 3);
+    return normalize(b, 0.45);
+  },
+  stinger: (sr) => {
+    // ominous brass-like swell for boss arrival (detuned saws + sub)
+    const b = buf(2.6, sr), lp = new LP();
+    const fs = [55, 82.4, 110, 116.5];
+    const ph = fs.map(() => 0);
+    for (let i = 0; i < b.length; i++) {
+      const t = i / sr;
+      let s = 0;
+      fs.forEach((f, k) => { ph[k] += f / sr; s += ((ph[k] % 1) * 2 - 1) * (k === 3 ? 0.5 : 1); });
+      const cut = 0.01 + 0.12 * Math.min(1, t / 1.2);
+      b[i] = softclip(lp.run(s, cut) * 2) * (t < 1.4 ? t / 1.4 : Math.exp(-(t - 1.4) / 0.5));
+    }
+    addEcho(b, sr, 0.25, 0.35, 3);
+    return normalize(b, 0.85);
   },
   unlock: (sr) => {
     const b = buf(1.4, sr);

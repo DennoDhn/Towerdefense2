@@ -1,5 +1,6 @@
 import type { MapDef, Modifiers, TowerId } from '../data/types';
 import type { AbilityId } from './types';
+import { TOWER_ORDER } from '../data/towers';
 
 export type GameMode = 'campaign' | 'nightmare' | 'endless' | 'daily';
 
@@ -29,9 +30,9 @@ export const BASE_LIVES = 20;
 export function defaultMeta(): MetaBonuses {
   return {
     startGold: 0, lives: 0, bounty: 1, sellRefund: 0.7, interest: 0,
-    dmg: { bolzer: 1, rattler: 1, frost: 1, glut: 1, donner: 1, funken: 1, moerser: 1 },
+    dmg: Object.fromEntries(TOWER_ORDER.map((t) => [t, 1])) as Record<TowerId, number>,
     abilities: { airstrike: 1, emp: 0, barricade: 0 },
-    unlocked: ['bolzer', 'rattler', 'frost', 'glut', 'donner', 'funken', 'moerser'],
+    unlocked: [...TOWER_ORDER],
   };
 }
 

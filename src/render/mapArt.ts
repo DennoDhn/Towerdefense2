@@ -16,7 +16,7 @@ export interface Theme {
   roadEdge: string;
   roadLine: string;
   pad: string;
-  ambient: 'dust' | 'leaves' | 'snow' | 'embers' | 'rain';
+  ambient: 'dust' | 'leaves' | 'snow' | 'embers' | 'rain' | 'spores' | 'storm';
   darkness: number;
   tint: string;
 }
@@ -27,10 +27,12 @@ export const THEMES: Record<ThemeId, Theme> = {
   frost: { ground: '#dfe8ee', ground2: '#b7c8d6', road: '#8b939d', roadEdge: '#59616b', roadLine: '#a9b2bb', pad: '#9aa3ab', ambient: 'snow', darkness: 0, tint: '#bfe6ff' },
   forge: { ground: '#3a302b', ground2: '#2a221f', road: '#4f4540', roadEdge: '#1f1916', roadLine: '#6a5c54', pad: '#7d7670', ambient: 'embers', darkness: 0.32, tint: '#ff8a3a' },
   citadel: { ground: '#30333f', ground2: '#23252f', road: '#46424e', roadEdge: '#1c1b22', roadLine: '#5e5868', pad: '#7a7886', ambient: 'rain', darkness: 0.5, tint: '#c45cff' },
+  swamp: { ground: '#3f4a2e', ground2: '#2c3522', road: '#5a5038', roadEdge: '#2a2418', roadLine: '#76694a', pad: '#868472', ambient: 'spores', darkness: 0.22, tint: '#a8ff5c' },
+  storm: { ground: '#556058', ground2: '#3d4741', road: '#5c5a55', roadEdge: '#2a2927', roadLine: '#7c7a72', pad: '#8a8a84', ambient: 'storm', darkness: 0.38, tint: '#9fd2ff' },
 };
 
 export interface Light { x: number; y: number; r: number; color: string; flicker: number }
-export interface Emitter { x: number; y: number; kind: 'smoke' | 'steam' | 'lava' }
+export interface Emitter { x: number; y: number; kind: 'smoke' | 'steam' | 'lava' | 'gas' }
 
 export interface MapArt {
   canvas: HTMLCanvasElement;
@@ -99,6 +101,7 @@ function bandPoints(ctrl: Vec[]): Vec[] {
 }
 
 const RIVER: Vec[] = [{ x: -300, y: 860 }, { x: 180, y: 640 }, { x: 470, y: 600 }, { x: 820, y: 330 }, { x: 1150, y: 560 }, { x: 1500, y: 380 }, { x: 1900, y: 420 }];
+const BOG: [number, number, number][] = [[140, 790, 70], [1000, 790, 90], [1590, 110, 75], [960, 70, 45]];
 const LAVA: Vec[][] = [
   [{ x: -300, y: 380 }, { x: 120, y: 360 }, { x: 260, y: 440 }, { x: 560, y: 560 }, { x: 900, y: 520 }, { x: 1000, y: 420 }],
   [{ x: 1700, y: 120 }, { x: 1480, y: 230 }, { x: 1240, y: 120 }, { x: 1150, y: -200 }],
@@ -208,6 +211,49 @@ export function buildMapArt(map: MapDef, scale: number): MapArt {
         const x = p.x - Math.sin(a) * s * 52, y = p.y + Math.cos(a) * s * 52;
         if (!occ.free(x, y, 6)) continue;
         reeds(ctx, x, y, rng);
+      }
+    }
+  }
+  if (map.features?.includes('bog')) {
+    lavaGlow = document.createElement('canvas');
+    const gs = 0.25;
+    lavaGlow.width = Math.ceil(BG_W * gs);
+    lavaGlow.height = Math.ceil(BG_H * gs);
+    const lg = lavaGlow.getContext('2d')!;
+    lg.scale(gs, gs);
+    lg.translate(-BG_X, -BG_Y);
+    for (const [bx, by, br] of BOG) {
+      // irregular toxic pool built from overlapping blobs
+      const blobs: [number, number, number][] = [];
+      for (let i = 0; i < 7; i++) {
+        const a = rng.next() * Math.PI * 2, d = rng.range(0, br * 0.45);
+        blobs.push([bx + Math.cos(a) * d, by + Math.sin(a) * d * 0.7, br * rng.range(0.45, 0.7)]);
+      }
+      for (const [layer, col] of [[14, '#2c3320'], [6, '#4a5a2a'], [0, '#3d6a1c'], [-10, '#58901f']] as [number, string][]) {
+        ctx.fillStyle = col;
+        for (const [x, y, r] of blobs) { ctx.beginPath(); ctx.ellipse(x, y, r + layer, (r + layer) * 0.75, 0, 0, Math.PI * 2); ctx.fill(); }
+      }
+      // scum and bubbles
+      for (let i = 0; i < 18; i++) {
+        const [x, y, r] = blobs[i % blobs.length];
+        const a = rng.next() * Math.PI * 2, d = rng.range(0, r * 0.7);
+        ctx.fillStyle = rng.chance(0.5) ? 'rgba(190,255,90,0.35)' : 'rgba(40,60,20,0.4)';
+        ctx.beginPath(); ctx.arc(x + Math.cos(a) * d, y + Math.sin(a) * d * 0.7, rng.range(2, 7), 0, Math.PI * 2); ctx.fill();
+      }
+      const g = lg.createRadialGradient(bx, by, 0, bx, by, br * 1.6);
+      g.addColorStop(0, 'rgba(150,255,60,0.5)');
+      g.addColorStop(1, 'rgba(150,255,60,0)');
+      lg.fillStyle = g;
+      lg.beginPath(); lg.arc(bx, by, br * 1.6, 0, Math.PI * 2); lg.fill();
+      occ.mark(bx, by, br + 20);
+      water.push([{ x: bx, y: by }]);
+      emitters.push({ x: bx, y: by, kind: 'gas' });
+      lights.push({ x: bx, y: by, r: br * 1.5, color: '#9bff3a', flicker: 0.15 });
+      // dead reeds around
+      for (let i = 0; i < 6; i++) {
+        const a = rng.next() * Math.PI * 2;
+        const x = bx + Math.cos(a) * (br + 10), y = by + Math.sin(a) * (br + 10) * 0.75;
+        if (occ.free(x, y, 6)) reeds(ctx, x, y, rng);
       }
     }
   }
@@ -457,6 +503,8 @@ const DECOR: Record<ThemeId, DecorKind[]> = {
   frost: ['pine', 'pine', 'pine', 'pine', 'rock', 'rock', 'ice', 'crate', 'barrel', 'skull'],
   forge: ['pipe', 'chimney', 'grate', 'rock', 'rock', 'barrel', 'scrap', 'crate', 'skull'],
   citadel: ['lamp', 'lamp', 'pillar', 'pillar', 'puddle', 'crate', 'barrel', 'skull', 'rock', 'grate'],
+  swamp: ['stump', 'stump', 'tree', 'bush', 'bush', 'puddle', 'puddle', 'barrel', 'wreck', 'pipe', 'rock'],
+  storm: ['rock', 'rock', 'rock', 'lamp', 'pillar', 'wreck', 'crate', 'barrel', 'tires', 'scrap'],
 };
 const DECOR_R: Record<DecorKind, number> = {
   wreck: 40, tires: 18, barrel: 12, crate: 16, scrap: 22, rock: 18, tree: 38, pine: 30, stump: 14, lamp: 12,

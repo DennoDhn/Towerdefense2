@@ -67,7 +67,9 @@ export class Menus {
   }
 
   isUnlocked(i: number) {
-    return i === 0 || (this.app.save.maps[MAPS[i - 1].id]?.stars ?? 0) > 0;
+    const own = this.app.save.maps[MAPS[i].id];
+    // a map stays open once played, so inserting new maps never locks old progress
+    return i === 0 || (this.app.save.maps[MAPS[i - 1].id]?.stars ?? 0) > 0 || (own?.plays ?? 0) > 0 || (own?.stars ?? 0) > 0;
   }
 
   hide() {

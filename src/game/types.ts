@@ -35,6 +35,28 @@ export interface Enemy {
   /** remaining distance to exit (cached each tick) */
   remain: number;
   spawnFade: number;
+  /** poison (toxic DoT) */
+  toxDps: number;
+  toxT: number;
+  contagion: boolean;
+  /** armor removed by acid */
+  corrode: number;
+  corrodeT: number;
+  /** marked by radar: extra damage taken */
+  mark: number;
+  /** stealth revealed this tick */
+  revealed: boolean;
+  /** hit recently: cloak flickers off */
+  revealT: number;
+  /** burrow cycle timer; burrowed while > 0 in dig phase */
+  burrowT: number;
+  burrowed: boolean;
+  /** boss ability timers */
+  abilT: number[];
+  /** charge speed boost remaining */
+  chargeT: number;
+  /** throttle for synergy reactions */
+  reactT: number;
 }
 
 export interface Tower {
@@ -65,9 +87,47 @@ export interface Tower {
   barrel: number;
   buildAnim: number;
   napalmT: number;
+  /** disabled by boss attack (seconds) */
+  disabled: number;
+  /** aura buffs from support towers (recomputed each tick) */
+  bDmg: number;
+  bRate: number;
+  bRange: number;
+  /** fire-rate multiplier from enemy jammers */
+  jam: number;
+  /** laser: heat per beam and current beam targets */
+  heat: number[];
+  beamTargets: (Enemy | null)[];
 }
 
-export type ProjKind = 'bullet' | 'rocket' | 'shell' | 'bomblet' | 'minirocket';
+export interface Drone {
+  tower: Tower;
+  i: number;
+  x: number;
+  y: number;
+  a: number;
+  vx: number;
+  vy: number;
+  target: Enemy | null;
+  cd: number;
+  retarget: number;
+}
+
+export interface Telegraph {
+  kind: 'disable' | 'charge' | 'ward' | 'quake';
+  x: number;
+  y: number;
+  r: number;
+  t: number;
+  T: number;
+  boss: Enemy;
+  dur: number;
+  name: string;
+  /** stun time collected during the warning */
+  stun: number;
+}
+
+export type ProjKind = 'bullet' | 'rocket' | 'shell' | 'bomblet' | 'minirocket' | 'glob' | 'bomb';
 
 export interface Projectile {
   kind: ProjKind;
@@ -123,5 +183,11 @@ export type FxEvent =
   | { t: 'waveclear'; n: number; bonus: number }
   | { t: 'ability'; id: AbilityId; x: number; y: number }
   | { t: 'newenemy'; id: EnemyId }
+  | { t: 'telegraph'; tg: Telegraph }
+  | { t: 'bossability'; kind: string; x: number; y: number; r: number; name: string }
+  | { t: 'disabled'; tower: Tower }
+  | { t: 'synergy'; x: number; y: number; name: string; color: string }
+  | { t: 'burrow'; e: Enemy; down: boolean }
+  | { t: 'splat'; x: number; y: number; r: number }
   | { t: 'victory' }
   | { t: 'defeat' };

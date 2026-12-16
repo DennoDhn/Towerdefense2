@@ -1,6 +1,6 @@
 import { TAU, clamp, easeOutBack } from '../core/math';
 import type { Game } from '../game/game';
-import { PAD_RADIUS } from '../game/game';
+import { INTERRUPT_STUN, PAD_RADIUS } from '../game/game';
 import type { Enemy, FxEvent, Tower } from '../game/types';
 import type { EnemyId, TowerId } from '../data/types';
 import { ENEMIES } from '../data/enemies';
@@ -56,6 +56,8 @@ export class Renderer {
   private time = 0;
   private ambientT = 0;
   private flashRed = 0;
+  private flashWhite = 0;
+  private lightning = 0;
   settings: Settings = { shake: true, dmgNumbers: true, quality: 'high' };
   private artKey = '';
 
@@ -124,7 +126,8 @@ export class Renderer {
 
   text(x: number, y: number, text: string, color: string, size = 18, life = 1) {
     if (this.texts.length > 60) this.texts.shift();
-    this.texts.push({ x, y, text, color, life, max: life, size });
+    // Bungee has no sharp s
+    this.texts.push({ x, y, text: text.replace(/ß/g, 'ss'), color, life, max: life, size });
   }
 
   // ───────────────────────────── FX events ─────────────────────────────
@@ -147,6 +150,8 @@ export class Renderer {
             P.spawn(PT.Casing, t.x, t.y, Math.cos(ca) * 60, Math.sin(ca) * 60, 0.9, 1, '#e6c25a', { vz: 90 + rnd() * 50, vr: 20 });
             if (rnd() < 0.5) P.spawn(PT.Smoke, mx, my, Math.cos(t.angle) * 30, Math.sin(t.angle) * 30, 0.5, 6, '#c9c2b8', { grow: 18, drag: 3, alpha: 0.5 });
           }
+        } else if (t.def.kind === 'drone') {
+          P.spawn(PT.Flash, ev.x + Math.cos(ev.a) * 8, ev.y + Math.sin(ev.a) * 8, 0, 0, 0.05, 9, '#ffd27a');
         } else if (t.def.kind === 'tesla') {
           P.spawn(PT.Flash, t.x, t.y - 4, 0, 0, 0.15, 30, t.spec === 1 && t.level === 3 ? '#c07bff' : '#8fd4ff');
         }
@@ -249,6 +254,8 @@ export class Renderer {
             P.spawn(PT.Smoke, ev.x, ev.y, Math.cos(a) * 60, Math.sin(a) * 60, 1, 12, '#a8a090', { grow: 20, drag: 2, alpha: 0.7 });
           }
           this.addShake(1.2);
+        } else if (ev.kind === 'acid') {
+          for (let i = 0; i < 4; i++) P.spawn(PT.Bubble, ev.x, ev.y, (rnd() - 0.5) * 40, (rnd() - 0.5) * 40, 0.4, 3, '#a8ff5c');
         } else {
           for (let i = 0; i < 5; i++) {
             const a = rnd() * TAU;
@@ -275,6 +282,84 @@ export class Renderer {
       case 'victory':
         for (let i = 0; i < 6; i++) setTimeout(() => this.fireworks(), i * 300);
         break;
+      case 'telegraph':
+        this.text(ev.tg.boss.x, ev.tg.boss.y - ev.tg.boss.def.size - 34, '⚠ ' + ev.tg.name, '#ff6a4a', 19, ev.tg.T + 0.4);
+        break;
+      case 'bossability': {
+        if (ev.kind === 'disable') {
+          // lightning / heat strike onto the tower cluster
+          const pts: number[] = [ev.x + (rnd() - 0.5) * 40, ev.y - 420];
+          for (let i = 1; i <= 7; i++) pts.push(ev.x + (rnd() - 0.5) * 50 * (1 - i / 8), ev.y - 420 + i * 60);
+          this.beams.push({ pts, life: 0.3, max: 0.3, color: '#e8f4ff', width: 5, jag: 14 });
+          P.spawn(PT.Flash, ev.x, ev.y, 0, 0, 0.5, ev.r * 1.6, '#9fd2ff');
+          P.spawn(PT.Ring, ev.x, ev.y, 0, 0, 0.6, ev.r, '#ffffff', { vr: 6 });
+          this.flashWhite = 0.25;
+          this.addShake(10);
+        } else if (ev.kind === 'quake') {
+          P.spawn(PT.Ring, ev.x, ev.y, 0, 0, 0.7, ev.r, '#c9a870', { vr: 8 });
+          P.spawn(PT.Ring, ev.x, ev.y, 0, 0, 1, ev.r * 1.2, '#8a7050', { vr: 4 });
+          for (let i = 0; i < (lowQ ? 10 : 30); i++) {
+            const a = rnd() * TAU, r = rnd() * ev.r;
+            P.spawn(PT.Debris, ev.x + Math.cos(a) * r, ev.y + Math.sin(a) * r, Math.cos(a) * 60, Math.sin(a) * 60, 0.9, 3 + rnd() * 4, '#5a4a38', { vz: 120 + rnd() * 160, vr: 10 });
+            if (i % 3 === 0) P.spawn(PT.Smoke, ev.x + Math.cos(a) * r, ev.y + Math.sin(a) * r, 0, -20, 1.2, 14, '#8a7a60', { grow: 20, alpha: 0.6 });
+          }
+          this.addShake(14);
+          // ground cracks decal
+          const d = this.dctx;
+          d.strokeStyle = 'rgba(20,14,10,0.35)';
+          d.lineWidth = 3;
+          for (let i = 0; i < 7; i++) {
+            let a = rnd() * TAU, x = ev.x, y = ev.y;
+            d.beginPath(); d.moveTo(x, y);
+            for (let k = 0; k < 5; k++) { a += (rnd() - 0.5) * 0.8; x += Math.cos(a) * ev.r * 0.18; y += Math.sin(a) * ev.r * 0.18; d.lineTo(x, y); }
+            d.stroke();
+          }
+        } else if (ev.kind === 'charge') {
+          this.addShake(5);
+          P.spawn(PT.Ring, ev.x, ev.y, 0, 0, 0.4, 80, '#ff6a4a', { vr: 5 });
+        } else if (ev.kind === 'ward') {
+          P.spawn(PT.Ring, ev.x, ev.y, 0, 0, 0.7, ev.r, '#5ad1ff', { vr: 6 });
+          P.spawn(PT.Flash, ev.x, ev.y, 0, 0, 0.4, ev.r, '#3aa8ff', { alpha: 0.5 });
+        }
+        break;
+      }
+      case 'disabled': {
+        const t = ev.tower;
+        for (let i = 0; i < 10; i++) {
+          const a = rnd() * TAU;
+          P.spawn(PT.Spark, t.x, t.y, Math.cos(a) * 160, Math.sin(a) * 160, 0.3, 1.6, '#bfe4ff', { drag: 4 });
+        }
+        break;
+      }
+      case 'synergy':
+        this.text(ev.x, ev.y, ev.name, ev.color, 16, 1.1);
+        P.spawn(PT.Flash, ev.x, ev.y + 12, 0, 0, 0.2, 36, ev.color, { alpha: 0.7 });
+        break;
+      case 'burrow': {
+        const e = ev.e;
+        for (let i = 0; i < (lowQ ? 5 : 12); i++) {
+          const a = rnd() * TAU;
+          P.spawn(PT.Debris, e.x, e.y, Math.cos(a) * 90, Math.sin(a) * 90, 0.7, 2 + rnd() * 3, '#5a4630', { vz: 100 + rnd() * 100, vr: 10 });
+        }
+        P.spawn(PT.Smoke, e.x, e.y, 0, -10, 1, e.def.size, '#8a7458', { grow: 20, alpha: 0.6 });
+        break;
+      }
+      case 'splat': {
+        for (let i = 0; i < (lowQ ? 5 : 12); i++) {
+          const a = rnd() * TAU, sp = 40 + rnd() * ev.r * 2;
+          P.spawn(PT.Bubble, ev.x + Math.cos(a) * ev.r * 0.4, ev.y + Math.sin(a) * ev.r * 0.4, Math.cos(a) * sp * 0.3, Math.sin(a) * sp * 0.3, 0.5 + rnd() * 0.4, 4 + rnd() * 4, '#a8ff5c');
+        }
+        P.spawn(PT.Flash, ev.x, ev.y, 0, 0, 0.2, ev.r * 1.4, '#7fe04a', { alpha: 0.6 });
+        P.spawn(PT.Smoke, ev.x, ev.y, 0, -12, 1.4, ev.r * 0.6, '#6a8a30', { grow: ev.r * 0.6, alpha: 0.35 });
+        const d = this.dctx;
+        d.fillStyle = 'rgba(90,130,30,0.16)';
+        for (let i = 0; i < 3; i++) {
+          d.beginPath();
+          d.arc(ev.x + (rnd() - 0.5) * ev.r * 0.8, ev.y + (rnd() - 0.5) * ev.r * 0.8, ev.r * (0.2 + rnd() * 0.3), 0, TAU);
+          d.fill();
+        }
+        break;
+      }
     }
   }
 
@@ -380,6 +465,20 @@ export class Renderer {
       case 'leaves':
         if (rnd() < 0.12 * rate) P.spawn(PT.Leaf, -20, rnd() * WORLD_H, 40 + rnd() * 40, (rnd() - 0.5) * 20, 18 + rnd() * 10, 3 + rnd() * 2, rnd() < 0.5 ? '#8aa04a' : '#b0a040', { vr: 1 + rnd() * 2, rot: rnd() * 6 });
         break;
+      case 'spores':
+        if (rnd() < 0.35 * rate) P.spawn(PT.Ember, rnd() * WORLD_W, rnd() * WORLD_H, (rnd() - 0.5) * 12, -6 - rnd() * 10, 5 + rnd() * 5, 1.5 + rnd() * 1.5, rnd() < 0.7 ? '#b6ff6a' : '#e8ffb0');
+        if (rnd() < 0.06 * rate) P.spawn(PT.Smoke, rnd() * WORLD_W, rnd() * WORLD_H, 8 + rnd() * 8, (rnd() - 0.5) * 4, 14, 50 + rnd() * 40, '#8aa860', { alpha: 0.12, grow: 6 });
+        break;
+      case 'storm':
+        for (let i = 0; i < 8 * rate; i++) P.spawn(PT.Rain, rnd() * (WORLD_W + 400) - 100, rnd() * WORLD_H, -260, 760, 0.25 + rnd() * 0.4, 1, '#b8d4ff');
+        if (this.lightning <= 0 && rnd() < dt * 0.12) {
+          this.lightning = 0.35;
+          const x = rnd() * WORLD_W;
+          const pts: number[] = [x, -40];
+          for (let k = 1; k <= 8; k++) pts.push(x + (rnd() - 0.5) * 160, -40 + k * 60);
+          if (!lowQ) this.beams.push({ pts, life: 0.22, max: 0.22, color: '#eaf4ff', width: 3, jag: 18 });
+        }
+        break;
       case 'dust':
         if (rnd() < 0.15 * rate) P.spawn(PT.Smoke, -40, rnd() * WORLD_H, 60 + rnd() * 50, (rnd() - 0.5) * 10, 20, 30 + rnd() * 30, '#c9a870', { alpha: 0.18, grow: 4 });
         break;
@@ -387,12 +486,16 @@ export class Renderer {
     if (this.art) {
       for (const em of this.art.emitters) {
         if (em.kind === 'smoke' && rnd() < 0.25 * rate) P.spawn(PT.Smoke, em.x, em.y, 15 + rnd() * 10, -25 - rnd() * 15, 3 + rnd(), 8, '#3a3230', { grow: 10, alpha: 0.6 });
+        if (em.kind === 'gas' && rnd() < 0.1 * rate) {
+          P.spawn(PT.Bubble, em.x + (rnd() - 0.5) * 70, em.y + (rnd() - 0.5) * 40, 0, 0, 0.9, 4 + rnd() * 4, '#b6ff6a');
+          if (rnd() < 0.3) P.spawn(PT.Smoke, em.x + (rnd() - 0.5) * 60, em.y, 6, -12, 4, 20, '#8ab050', { grow: 24, alpha: 0.25 });
+        }
         if (em.kind === 'lava' && rnd() < 0.08 * rate) {
           P.spawn(PT.Ember, em.x + (rnd() - 0.5) * 30, em.y + (rnd() - 0.5) * 20, (rnd() - 0.5) * 20, -40 - rnd() * 40, 1.5 + rnd(), 2.5, '#ffb347');
           P.spawn(PT.Bubble, em.x + (rnd() - 0.5) * 30, em.y + (rnd() - 0.5) * 20, 0, 0, 0.6, 5, '#ffcf6b');
         }
       }
-      if (this.art.water.length && rnd() < 0.2 * rate) {
+      if (this.art.water.length && this.theme.ambient !== 'spores' && rnd() < 0.2 * rate) {
         const w = this.art.water[0];
         const q = w[Math.floor(rnd() * w.length)];
         P.spawn(PT.Bubble, q.x + (rnd() - 0.5) * 50, q.y + (rnd() - 0.5) * 30, 0, 0, 1, 6, '#bfe8e0');
@@ -433,7 +536,9 @@ export class Renderer {
     this.drawSpawns(ctx);
     this.drawPadsOverlay(ctx, g, ui);
     this.drawZones(ctx, g);
+    this.drawAuras(ctx, g);
     this.drawBarricades(ctx, g);
+    this.drawTelegraphs(ctx, g, false);
     // ground enemies
     for (const e of g.enemies) if (!e.def.flying) this.drawEnemyShadow(ctx, e);
     for (const e of g.enemies) if (!e.def.flying) this.drawEnemy(ctx, e);
@@ -443,7 +548,9 @@ export class Renderer {
     // flyers above everything on the ground
     for (const e of g.enemies) if (e.def.flying) this.drawEnemyShadow(ctx, e);
     for (const e of g.enemies) if (e.def.flying) this.drawEnemy(ctx, e);
+    this.drawDrones(ctx, g);
     this.drawStrikes(ctx, g);
+    this.drawLasers(ctx, g);
     this.particles.drawAdditive(ctx);
     this.drawBeams(ctx, dt);
     if (this.theme.darkness > 0 && this.settings.quality === 'high') this.drawLighting(ctx, g);
@@ -452,9 +559,22 @@ export class Renderer {
       ctx.fillRect(BG_X, BG_Y, BG_W, BG_H);
     }
     this.drawLampGlows(ctx);
+    this.drawTelegraphs(ctx, g, true);
     this.drawBars(ctx, g);
     this.drawRanges(ctx, g, ui);
     this.drawTexts(ctx, dt);
+    if (this.lightning > 0) {
+      this.lightning -= dt;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      const f = this.lightning > 0.25 || (this.lightning > 0.08 && this.lightning < 0.14) ? 0.22 : 0;
+      if (f) { ctx.fillStyle = `rgba(220,235,255,${f})`; ctx.fillRect(0, 0, this.canvas.width, this.canvas.height); }
+    }
+    if (this.flashWhite > 0) {
+      this.flashWhite -= dt;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.fillStyle = `rgba(230,240,255,${clamp(this.flashWhite, 0, 0.3)})`;
+      ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+    }
     if (this.flashRed > 0) {
       this.flashRed -= dt;
       ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -574,8 +694,30 @@ export class Renderer {
     const img = this.sprites.get(key, size, (c) => drawEnemy(c, e.type, fi / frames));
     const bob = def.flying ? Math.sin(e.anim * 3 + e.uid) * 3 : 0;
     const x = e.x, y = e.y + bob;
-    ctx.globalAlpha = e.spawnFade;
+    if (e.burrowed) {
+      // only a moving dirt mound is visible
+      ctx.fillStyle = 'rgba(70,52,34,0.85)';
+      ctx.beginPath();
+      ctx.ellipse(x, y, def.size * 0.9, def.size * 0.6, e.a, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(120,96,64,0.7)';
+      ctx.beginPath();
+      ctx.ellipse(x - 2, y - 2, def.size * 0.55, def.size * 0.35, e.a, 0, TAU);
+      ctx.fill();
+      if (Math.random() < 0.3) this.particles.spawn(PT.Debris, x, y, (Math.random() - 0.5) * 60, (Math.random() - 0.5) * 60, 0.5, 2.5, '#5a4630', { vz: 60, vr: 8 });
+      if (e.toxT > 0 && Math.random() < 0.2) this.particles.spawn(PT.Bubble, x, y, 0, -10, 0.5, 3, '#a8ff5c');
+      return;
+    }
+    const cloaked = def.stealth && !e.revealed;
+    ctx.globalAlpha = e.spawnFade * (cloaked ? 0.22 + Math.sin(this.time * 9 + e.uid) * 0.06 : 1);
     blit(ctx, img, x, y, size, e.a);
+    if (def.stealth) {
+      ctx.strokeStyle = cloaked ? 'rgba(199,139,255,0.35)' : 'rgba(255,210,74,0.8)';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash(cloaked ? [2, 5] : [5, 3]);
+      ctx.beginPath(); ctx.arc(x, y, def.size + 5, this.time * 2, this.time * 2 + TAU); ctx.stroke();
+      ctx.setLineDash([]);
+    }
     // drone rotors
     if (e.type === 'drohne') {
       ctx.globalAlpha = 0.5;
@@ -602,6 +744,33 @@ export class Renderer {
       ctx.drawImage(glowSprite('#7fe6ff'), x - def.size * 1.3, y - def.size * 1.3, def.size * 2.6, def.size * 2.6);
       ctx.globalAlpha = 1;
       if (Math.random() < 0.05) this.particles.spawn(PT.Shard, x + (Math.random() - 0.5) * def.size, y + (Math.random() - 0.5) * def.size, 0, -15, 0.5, 2, '#dff8ff');
+    }
+    if (e.toxT > 0 && Math.random() < 0.3) {
+      this.particles.spawn(PT.Bubble, x + (Math.random() - 0.5) * def.size, y + (Math.random() - 0.5) * def.size, 0, -12, 0.6, 2 + Math.random() * 2.5, e.contagion ? '#d4ff3a' : '#8aff4a');
+    }
+    if (e.corrode > 0) {
+      ctx.strokeStyle = `rgba(160,230,60,${Math.min(0.8, 0.2 + e.corrode * 0.06)})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (let i = 0; i < 3; i++) {
+        const a = e.uid + i * 2.1;
+        ctx.moveTo(x + Math.cos(a) * def.size * 0.6, y + Math.sin(a) * def.size * 0.6);
+        ctx.lineTo(x + Math.cos(a + 0.5) * def.size * 0.25, y + Math.sin(a + 0.5) * def.size * 0.25);
+      }
+      ctx.stroke();
+    }
+    if (def.jammer) {
+      const p = (this.time * 0.7 + e.uid * 0.13) % 1;
+      ctx.strokeStyle = rgba('#ffd24a', (1 - p) * 0.35);
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 6]);
+      ctx.beginPath(); ctx.arc(x, y, def.jammer.radius * (0.3 + p * 0.7), 0, TAU); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.strokeStyle = 'rgba(255,210,74,0.12)';
+      ctx.beginPath(); ctx.arc(x, y, def.jammer.radius, 0, TAU); ctx.stroke();
+    }
+    if (e.chargeT > 0 && Math.random() < 0.6) {
+      this.particles.spawn(PT.Smoke, x - Math.cos(e.a) * def.size, y - Math.sin(e.a) * def.size, -Math.cos(e.a) * 60, -Math.sin(e.a) * 60, 0.6, def.size * 0.5, '#8a7a68', { grow: 20, alpha: 0.6 });
     }
     if (e.burnT > 0 && Math.random() < 0.45) {
       this.particles.spawn(PT.Fire, x + (Math.random() - 0.5) * def.size, y + (Math.random() - 0.5) * def.size, 0, -30 - Math.random() * 30, 0.35, 4 + def.size * 0.25, '#ffcf6b');
@@ -669,7 +838,7 @@ export class Renderer {
       blit(ctx, base, t.x, t.y, 90, 0, sc);
       const turKey = `tt:${t.type}:${t.level}:${t.spec}`;
       const tur = this.sprites.get(turKey, 112, (c) => drawTurret(c, t.type, t.level, t.spec));
-      const rotates = t.def.kind !== 'frost' && t.def.kind !== 'tesla';
+      const rotates = t.def.kind !== 'frost' && t.def.kind !== 'tesla' && t.def.kind !== 'drone' && t.def.kind !== 'support';
       const a = rotates ? t.angle : 0;
       const rec = t.recoil * (t.def.kind === 'mortar' ? 6 : t.def.kind === 'minigun' ? 1.5 : 4);
       const tx = t.x - Math.cos(a) * rec, ty = t.y - Math.sin(a) * rec;
@@ -691,6 +860,33 @@ export class Renderer {
         ctx.drawImage(glowSprite('#ffb35a'), t.x + Math.cos(a) * ml - s, t.y + Math.sin(a) * ml - s, s * 2, s * 2);
         ctx.globalAlpha = 1;
         ctx.globalCompositeOperation = 'source-over';
+      }
+      if (t.disabled > 0) {
+        ctx.globalAlpha = 0.45;
+        ctx.fillStyle = '#0a0c14';
+        ctx.beginPath(); ctx.arc(t.x, t.y, 34, 0, TAU); ctx.fill();
+        ctx.globalAlpha = 1;
+        if (Math.random() < 0.25) {
+          const a = Math.random() * TAU;
+          this.particles.spawn(PT.Spark, t.x + Math.cos(a) * 20, t.y + Math.sin(a) * 20, Math.cos(a) * 80, Math.sin(a) * 80 - 40, 0.25, 1.4, '#bfe4ff', { drag: 3 });
+        }
+        if (Math.random() < 0.1) this.particles.spawn(PT.Smoke, t.x, t.y - 10, 0, -30, 1, 8, '#3a3a40', { grow: 14, alpha: 0.6 });
+        // countdown ring
+        ctx.strokeStyle = '#8fc8ff';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(t.x, t.y, 38, -Math.PI / 2, -Math.PI / 2 + TAU * Math.min(1, t.disabled / 4));
+        ctx.stroke();
+      } else if (t.jam < 1) {
+        // jammed: flickering static zig-zag above the tower
+        ctx.strokeStyle = `rgba(255,210,74,${0.5 + Math.random() * 0.4})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        for (let i = 0; i <= 6; i++) {
+          const x = t.x - 15 + i * 5, y = t.y - 40 + (i % 2 ? -4 : 4) * (0.5 + Math.random() * 0.5);
+          i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+        }
+        ctx.stroke();
       }
       // veteran chevrons
       if (t.rank > 0) {
@@ -729,6 +925,153 @@ export class Renderer {
     if (Math.random() < 0.4) {
       const a = t.angle + (Math.random() - 0.5) * cone;
       P.spawn(PT.Smoke, mx + Math.cos(a) * range * 0.7, my + Math.sin(a) * range * 0.7, Math.cos(a) * 30, Math.sin(a) * 30 - 20, 1, 10, '#3a3230', { grow: 20, alpha: 0.45 });
+    }
+  }
+
+  /** support tower auras: faint rotating dashed ring + links to buffed towers */
+  private drawAuras(ctx: Ctx, g: Game) {
+    for (const s of g.towers) {
+      if (!s || s.def.kind !== 'support' || s.disabled > 0) continue;
+      const r = s.stats.range;
+      ctx.strokeStyle = 'rgba(255,210,90,0.16)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([10, 14]);
+      ctx.beginPath(); ctx.arc(s.x, s.y, r, this.time * 0.25, this.time * 0.25 + TAU); ctx.stroke();
+      ctx.setLineDash([]);
+      for (const t of g.towers) {
+        if (!t || t === s || t.def.kind === 'support' || (t.x - s.x) ** 2 + (t.y - s.y) ** 2 > r * r) continue;
+        const f = (this.time * 0.8 + t.uid * 0.37) % 1;
+        const px = s.x + (t.x - s.x) * f, py = s.y + (t.y - s.y) * f;
+        ctx.fillStyle = 'rgba(255,215,100,0.55)';
+        ctx.beginPath(); ctx.arc(px, py, 2.2, 0, TAU); ctx.fill();
+      }
+    }
+  }
+
+  private drawTelegraphs(ctx: Ctx, g: Game, top: boolean) {
+    for (const tg of g.telegraphs) {
+      const f = Math.min(1, tg.t / tg.T);
+      const blink = Math.sin(this.time * (10 + f * 20)) > 0;
+      if (!top) {
+        // ground fill growing towards the strike
+        if (tg.kind === 'disable' || tg.kind === 'quake') {
+          ctx.fillStyle = tg.kind === 'disable' ? `rgba(120,190,255,${0.08 + f * 0.14})` : `rgba(200,120,60,${0.08 + f * 0.16})`;
+          ctx.beginPath(); ctx.arc(tg.x, tg.y, tg.r * f, 0, TAU); ctx.fill();
+        }
+        continue;
+      }
+      const col = tg.kind === 'disable' ? '#8fd0ff' : tg.kind === 'quake' ? '#ff9a4a' : tg.kind === 'ward' ? '#5ad1ff' : '#ff5a3d';
+      ctx.strokeStyle = col;
+      ctx.globalAlpha = blink ? 0.95 : 0.55;
+      ctx.lineWidth = 3;
+      ctx.setLineDash([12, 8]);
+      ctx.beginPath(); ctx.arc(tg.x, tg.y, tg.r, -this.time, -this.time + TAU); ctx.stroke();
+      ctx.setLineDash([]);
+      // progress arc
+      ctx.lineWidth = 5;
+      ctx.beginPath(); ctx.arc(tg.x, tg.y, tg.r + 6, -Math.PI / 2, -Math.PI / 2 + TAU * f); ctx.stroke();
+      if (tg.stun > 0) {
+        // stun meter around the boss: fill it to interrupt the attack
+        const b = tg.boss;
+        ctx.globalAlpha = 1;
+        ctx.strokeStyle = '#fff3a0';
+        ctx.lineWidth = 4;
+        ctx.beginPath(); ctx.arc(b.x, b.y, b.def.size + 12, -Math.PI / 2, -Math.PI / 2 + TAU * Math.min(1, tg.stun / INTERRUPT_STUN)); ctx.stroke();
+      }
+      if (tg.kind === 'charge') {
+        const a = tg.boss.a;
+        ctx.fillStyle = col;
+        for (let i = 0; i < 3; i++) {
+          const d = tg.boss.def.size + 20 + i * 22 + ((this.time * 60) % 22);
+          const x = tg.x + Math.cos(a) * d, y = tg.y + Math.sin(a) * d;
+          ctx.beginPath();
+          ctx.moveTo(x + Math.cos(a) * 10, y + Math.sin(a) * 10);
+          ctx.lineTo(x + Math.cos(a + 2.4) * 10, y + Math.sin(a + 2.4) * 10);
+          ctx.lineTo(x + Math.cos(a - 2.4) * 10, y + Math.sin(a - 2.4) * 10);
+          ctx.closePath(); ctx.fill();
+        }
+      }
+      ctx.globalAlpha = 1;
+      if (tg.kind === 'disable' || tg.kind === 'quake') {
+        // warning glyph
+        ctx.font = '700 26px Bungee, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.lineWidth = 5; ctx.strokeStyle = '#1b1712';
+        ctx.strokeText('!', tg.x, tg.y);
+        ctx.fillStyle = blink ? '#ffffff' : col;
+        ctx.fillText('!', tg.x, tg.y);
+      }
+    }
+  }
+
+  private drawLasers(ctx: Ctx, g: Game) {
+    ctx.globalCompositeOperation = 'lighter';
+    for (const t of g.towers) {
+      if (!t || t.def.kind !== 'laser' || !t.firing || t.disabled > 0) continue;
+      const prism = t.level === 3 && t.spec === 1;
+      const focus = t.level === 3 && t.spec === 0;
+      const ml = muzzleLen(t.type, t.level, t.spec);
+      const mx = t.x + Math.cos(t.angle) * ml, my = t.y + Math.sin(t.angle) * ml;
+      for (let i = 0; i < t.beamTargets.length; i++) {
+        const e = t.beamTargets[i];
+        if (!e || !e.alive) continue;
+        const h = t.heat[i] ?? 0;
+        const col = prism ? '#7fe8ff' : h > 0.7 ? '#fff0f0' : '#ff3a5a';
+        const w = (focus ? 3 : 2) + h * (focus ? 7 : 4);
+        const jitter = Math.sin(this.time * 60 + i) * 0.6;
+        // outer glow
+        ctx.globalAlpha = 0.25 + h * 0.25;
+        ctx.strokeStyle = prism ? '#3aa8ff' : '#ff2a4a';
+        ctx.lineWidth = w * 3;
+        ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(mx, my); ctx.lineTo(e.x, e.y + jitter); ctx.stroke();
+        ctx.globalAlpha = 0.9;
+        ctx.strokeStyle = col;
+        ctx.lineWidth = w;
+        ctx.beginPath(); ctx.moveTo(mx, my); ctx.lineTo(e.x, e.y + jitter); ctx.stroke();
+        ctx.globalAlpha = 0.5 + h * 0.5;
+        ctx.drawImage(glowSprite(prism ? '#7fe8ff' : '#ff6a7a'), e.x - 12 - h * 14, e.y - 12 - h * 14, 24 + h * 28, 24 + h * 28);
+        if (Math.random() < 0.4 + h * 0.5) {
+          const a = Math.random() * TAU;
+          this.particles.spawn(PT.Spark, e.x, e.y, Math.cos(a) * 120, Math.sin(a) * 120, 0.18, 1.3, h > 0.7 ? '#ffffff' : '#ff9aa8', { drag: 4 });
+        }
+      }
+      ctx.globalAlpha = 1;
+      ctx.lineCap = 'butt';
+    }
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
+  private drawDrones(ctx: Ctx, g: Game) {
+    for (const d of g.drones) {
+      const t = d.tower;
+      const bomber = !!t.stats.bombs;
+      const hunter = t.level === 3 && t.spec === 0;
+      const key = `drone:${bomber ? 'b' : hunter ? 'h' : 'n'}`;
+      const img = this.sprites.get(key, 40, (c) => {
+        // tiny quadcopter / bomber seen from above, facing +x
+        if (bomber) {
+          c.fillStyle = '#4a5258'; c.strokeStyle = '#141210'; c.lineWidth = 1.5;
+          c.beginPath(); c.moveTo(12, 0); c.lineTo(-8, -14); c.lineTo(-4, 0); c.lineTo(-8, 14); c.closePath(); c.fill(); c.stroke();
+          c.fillStyle = '#6a737a'; c.fillRect(-10, -3, 20, 6); c.strokeRect(-10, -3, 20, 6);
+          c.fillStyle = '#c23b25'; c.fillRect(-2, -2, 5, 4);
+        } else {
+          c.strokeStyle = '#141210'; c.lineWidth = 2.5;
+          c.beginPath(); c.moveTo(-8, -8); c.lineTo(8, 8); c.moveTo(-8, 8); c.lineTo(8, -8); c.stroke();
+          for (const [x, y] of [[-8, -8], [8, -8], [-8, 8], [8, 8]]) {
+            c.fillStyle = 'rgba(210,220,230,0.35)'; c.beginPath(); c.arc(x, y, 5.5, 0, TAU); c.fill();
+          }
+          c.fillStyle = hunter ? '#7a3a3a' : '#5b6e86'; c.strokeStyle = '#141210'; c.lineWidth = 1.5;
+          c.beginPath(); c.arc(0, 0, 6, 0, TAU); c.fill(); c.stroke();
+          c.fillStyle = '#2a2d30'; c.fillRect(4, -1.5, 8, 3);
+        }
+      });
+      // shadow
+      ctx.fillStyle = 'rgba(0,0,0,0.25)';
+      ctx.beginPath(); ctx.ellipse(d.x + 10, d.y + 18, 9, 6, 0, 0, TAU); ctx.fill();
+      blit(ctx, img, d.x, d.y + Math.sin(this.time * 6 + d.i) * 1.5, 40, d.a, bomber ? 1.25 : 1);
+      if (Math.random() < 0.08) this.particles.spawn(PT.Smoke, d.x, d.y, 0, 0, 0.4, 3, '#aaa', { grow: 6, alpha: 0.3 });
     }
   }
 
@@ -798,6 +1141,31 @@ export class Renderer {
             ctx.arc(p.tx, p.ty, p.splash * 0.5, 0, TAU);
             ctx.stroke();
           }
+          break;
+        }
+        case 'glob': {
+          const f = Math.min(1, p.t / p.T);
+          const hgt = Math.sin(f * Math.PI) * 50;
+          const r = 5 * (1 + hgt / 120);
+          ctx.fillStyle = 'rgba(0,0,0,0.25)';
+          ctx.beginPath(); ctx.ellipse(p.x, p.y, r, r * 0.6, 0, 0, TAU); ctx.fill();
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.drawImage(glowSprite('#7fe04a'), p.x - r * 3, p.y - hgt - r * 3, r * 6, r * 6);
+          ctx.globalCompositeOperation = 'source-over';
+          ctx.fillStyle = '#9bff3a';
+          ctx.beginPath(); ctx.arc(p.x, p.y - hgt, r, 0, TAU); ctx.fill();
+          ctx.fillStyle = 'rgba(255,255,255,0.6)';
+          ctx.beginPath(); ctx.arc(p.x - r * 0.3, p.y - hgt - r * 0.35, r * 0.3, 0, TAU); ctx.fill();
+          if (Math.random() < 0.5) P.spawn(PT.Bubble, p.x, p.y - hgt, 0, 20, 0.35, 2, '#a8ff5c');
+          break;
+        }
+        case 'bomb': {
+          const f = Math.min(1, p.t / p.T);
+          const r = 4.5 * (1.4 - f * 0.4);
+          ctx.fillStyle = 'rgba(0,0,0,0.3)';
+          ctx.beginPath(); ctx.ellipse(p.tx, p.ty, 4, 2.5, 0, 0, TAU); ctx.fill();
+          ctx.fillStyle = '#2f3336';
+          ctx.beginPath(); ctx.ellipse(p.x, p.y - (1 - f) * 20, r, r * 0.7, 0, 0, TAU); ctx.fill();
           break;
         }
       }

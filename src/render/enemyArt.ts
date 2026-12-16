@@ -1,12 +1,12 @@
 import type { EnemyId } from '../data/types';
-import { INK, circle, ellipse, glowDot, litFill, poly, radialFill, rrect, shade, type Ctx } from './draw';
+import { INK, circle, ellipse, glowDot, hazard, litFill, poly, radialFill, rrect, shade, type Ctx } from './draw';
 
 const RUST = '#8c4a2b';
 const IRON = '#4a4340';
 const GLOW = '#ff3d8b';
 
-export const ENEMY_FRAMES: Partial<Record<EnemyId, number>> = { drohne: 1, zeppelin: 1, mutter: 4 };
-export const ENEMY_GLOW: Partial<Record<EnemyId, string>> = { glutkaefer: '#ff8a2a', hochofen: '#ff8a2a', heiler: '#5cff9a', schild: '#5ad1ff', rostkoenig: '#ff3d8b' };
+export const ENEMY_FRAMES: Partial<Record<EnemyId, number>> = { drohne: 1, zeppelin: 1, mutter: 4, sturmfestung: 1, kesselwurm: 6 };
+export const ENEMY_GLOW: Partial<Record<EnemyId, string>> = { glutkaefer: '#ff8a2a', hochofen: '#ff8a2a', heiler: '#5cff9a', schild: '#5ad1ff', rostkoenig: '#ff3d8b', stoerer: '#ffd24a', kesselwurm: '#ff7a1a', sturmfestung: '#7fc8ff', kaefermutter: '#5ad1ff', schleicher: '#c78bff' };
 
 function legs(ctx: Ctx, n: number, len: number, spread: number, phase: number, body: number, col = '#2c2421', w = 2.4) {
   ctx.strokeStyle = col;
@@ -279,6 +279,118 @@ export function drawEnemy(ctx: Ctx, id: EnemyId, f: number) {
       for (let i = 0; i < 3; i++) { ctx.fillStyle = '#2a2420'; ctx.fillRect(6, -10 + i * 9, 18, 2.5); }
       break;
     }
+    case 'schleicher': {
+      // lean stalker with a cloak generator
+      legs(ctx, 2, 11, 12, f, 10, '#241f2a', 2);
+      ctx.beginPath();
+      ctx.moveTo(16, 0); ctx.lineTo(4, -9); ctx.lineTo(-14, -7); ctx.lineTo(-18, 0); ctx.lineTo(-14, 7); ctx.lineTo(4, 9); ctx.closePath();
+      litFill(ctx, '#4b3f5c', -18, -9, 16, 9, 1.8);
+      // cloak fins
+      for (const sd of [-1, 1]) {
+        ctx.beginPath(); ctx.moveTo(-4, sd * 7); ctx.lineTo(-16, sd * 15); ctx.lineTo(-10, sd * 6); ctx.closePath();
+        litFill(ctx, '#2e2638', -16, -15, -4, 15, 1.2);
+      }
+      circle(ctx, -6, 0, 4.5);
+      radialFill(ctx, '#c78bff', -6, 0, 4.5, 1.2);
+      eyes(ctx, 12, 0, 1.4, '#e0b8ff');
+      break;
+    }
+    case 'stoerer': {
+      legs(ctx, 3, 9, 18, f, 16, '#2a2320', 2.6);
+      rrect(ctx, -16, -12, 30, 24, 5);
+      litFill(ctx, '#5b4a30', -16, -12, 14, 12, 2);
+      hazard(ctx, -14, -11, 8, 22);
+      // dish antenna
+      ellipse(ctx, 2, 0, 9, 11);
+      litFill(ctx, '#c9c2b0', -7, -11, 11, 11, 1.6);
+      ellipse(ctx, 4, 0, 4, 6); ctx.fillStyle = '#6a6458'; ctx.fill();
+      ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(4, 0); ctx.lineTo(16, 0); ctx.stroke();
+      glowDot(ctx, 16, 0, 7, '#ffd24a');
+      break;
+    }
+    case 'graeber': {
+      legs(ctx, 3, 8, 18, f, 18, '#2a201a', 3);
+      ellipse(ctx, -2, 0, 16, 11);
+      litFill(ctx, '#7a5a3a', -18, -11, 14, 11, 2);
+      // segmented plates
+      for (let i = 0; i < 3; i++) { ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.fillRect(-12 + i * 7, -10, 2.2, 20); }
+      // drill
+      ctx.beginPath(); ctx.moveTo(12, -8); ctx.lineTo(28, 0); ctx.lineTo(12, 8); ctx.closePath();
+      litFill(ctx, '#b8b0a0', 12, -8, 28, 8, 1.8);
+      ctx.strokeStyle = 'rgba(40,30,20,0.7)'; ctx.lineWidth = 1.4;
+      for (let i = 0; i < 3; i++) {
+        const x = 14 + i * 4 + (f * 4) % 4;
+        ctx.beginPath(); ctx.moveTo(x, -7 + i * 2); ctx.lineTo(x + 3, 6 - i * 2); ctx.stroke();
+      }
+      eyes(ctx, 8, 0, 1.6, '#ffb03d');
+      break;
+    }
+    case 'kaefermutter': {
+      legs(ctx, 4, 14, 36, f, 40, '#201a18', 4.5);
+      poly(ctx, 6, 30, 0);
+      litFill(ctx, '#3d4a52', -30, -30, 30, 30, 2.6);
+      poly(ctx, 6, 22, Math.PI / 6);
+      litFill(ctx, '#5a6a72', -22, -22, 22, 22, 2);
+      // shield emitter dome
+      circle(ctx, -4, 0, 11);
+      radialFill(ctx, '#5ad1ff', -4, 0, 11, 1.4);
+      glowDot(ctx, -4, 0, 22, '#5ad1ff');
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        bolt2(ctx, Math.cos(a) * 25, Math.sin(a) * 25);
+      }
+      // mandibles
+      for (const sd of [-1, 1]) {
+        ctx.beginPath(); ctx.moveTo(24, sd * 8); ctx.quadraticCurveTo(38, sd * 10, 36, sd * 2); ctx.lineTo(28, sd * 4); ctx.closePath();
+        litFill(ctx, '#8a8a80', 24, -10, 38, 10, 1.6);
+      }
+      eyes(ctx, 26, 0, 2, GLOW);
+      break;
+    }
+    case 'kesselwurm': {
+      // long segmented boiler worm (segments sway with the frame)
+      const segs = 5;
+      for (let i = segs - 1; i >= 0; i--) {
+        const x = 22 - i * 15;
+        const y = Math.sin(f * Math.PI * 2 + i * 1.1) * 5;
+        const r = 20 - i * 1.6;
+        circle(ctx, x, y, r);
+        litFill(ctx, i % 2 ? '#6a4a34' : '#82583a', x - r, y - r, x + r, y + r, 2.4);
+        // rivets band
+        ctx.strokeStyle = 'rgba(30,20,14,0.6)'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(x, y, r * 0.7, -1.2, 1.2); ctx.stroke();
+        if (i > 0 && i % 2 === 0) { circle(ctx, x, y - r * 0.55, 4); ctx.fillStyle = '#2a201a'; ctx.fill(); glowDot(ctx, x, y - r * 0.55, 6, '#ff7a1a'); }
+      }
+      // drill head
+      ctx.beginPath(); ctx.moveTo(34, -16); ctx.lineTo(62, 0); ctx.lineTo(34, 16); ctx.closePath();
+      litFill(ctx, '#c9bfa8', 34, -16, 62, 16, 2);
+      ctx.strokeStyle = 'rgba(40,30,20,0.6)'; ctx.lineWidth = 2;
+      for (let i = 0; i < 4; i++) { const x = 38 + i * 6 + (f * 6) % 6; ctx.beginPath(); ctx.moveTo(x, -14 + i * 3); ctx.lineTo(x + 4, 13 - i * 3); ctx.stroke(); }
+      eyes(ctx, 30, 0, 2.6, '#ff7a1a');
+      break;
+    }
+    case 'sturmfestung': {
+      // flying fortress: hull, four rotor pods, coil tower
+      for (const [x, y] of [[-26, -30], [-26, 30], [22, -28], [22, 28]]) {
+        circle(ctx, x, y, 15);
+        ctx.fillStyle = 'rgba(200,220,230,0.18)'; ctx.fill();
+        ctx.strokeStyle = 'rgba(30,30,30,0.6)'; ctx.lineWidth = 1.5; ctx.stroke();
+        rrect(ctx, x - 5, y - 5, 10, 10, 2); litFill(ctx, '#4a5258', x - 5, y - 5, x + 5, y + 5, 1.4);
+        ctx.strokeStyle = '#3a4046'; ctx.lineWidth = 5; ctx.beginPath(); ctx.moveTo(x * 0.5, y * 0.5); ctx.lineTo(x, y); ctx.stroke();
+      }
+      poly(ctx, 8, 34, Math.PI / 8);
+      litFill(ctx, '#56606a', -34, -34, 34, 34, 2.8);
+      rrect(ctx, -26, -14, 52, 28, 6);
+      litFill(ctx, '#6e7882', -26, -14, 26, 14, 2);
+      for (let i = 0; i < 4; i++) { ctx.fillStyle = 'rgba(255,220,140,0.85)'; ctx.fillRect(-20 + i * 11, -18, 5, 3); ctx.fillRect(-20 + i * 11, 15, 5, 3); }
+      // tesla coil
+      for (let i = 0; i < 3; i++) { circle(ctx, 4, 0, 13 - i * 4); litFill(ctx, i % 2 ? '#a65a2a' : '#d9904d', 4 - 13, -13, 4 + 13, 13, 1.5); }
+      glowDot(ctx, 4, 0, 26, '#7fc8ff');
+      // prow
+      ctx.beginPath(); ctx.moveTo(30, -12); ctx.lineTo(48, 0); ctx.lineTo(30, 12); ctx.closePath();
+      litFill(ctx, '#3f474e', 30, -12, 48, 12, 1.8);
+      break;
+    }
     case 'rostkoenig': {
       legs(ctx, 3, 16, 40, f, 56, '#22191a', 6);
       poly(ctx, 8, 36, Math.PI / 8);
@@ -309,6 +421,12 @@ export function drawEnemy(ctx: Ctx, id: EnemyId, f: number) {
       break;
     }
   }
+}
+
+function bolt2(ctx: Ctx, x: number, y: number) {
+  circle(ctx, x, y, 2.2);
+  ctx.fillStyle = '#9aa0a4'; ctx.fill();
+  ctx.lineWidth = 1; ctx.strokeStyle = INK; ctx.stroke();
 }
 
 export function enemySpriteSize(size: number): number {

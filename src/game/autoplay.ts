@@ -44,7 +44,13 @@ export class AutoPlayer {
     for (let guard = 0; guard < 20; guard++) {
       const want = o.mix[this.mixIdx % o.mix.length];
       if (!g.isTowerAvailable(want)) { this.mixIdx++; continue; }
-      const sc = this.scoreFor(want);
+      let sc = this.scoreFor(want);
+      if (TOWERS[want].kind === 'support') {
+        // support towers go where they buff the most towers
+        const r = TOWERS[want].levels[0].range;
+        sc = g.cfg.map.pads.map((p) => g.towers.filter((t) => t && (t.x - p.x) ** 2 + (t.y - p.y) ** 2 < r * r).length);
+        if (Math.max(...sc) < 3) { this.mixIdx++; continue; }
+      }
       const free = g.towers.map((t, i) => (t ? -1 : i)).filter((i) => i >= 0).sort((a, b) => sc[b] - sc[a])[0];
       const built = g.towers.filter(Boolean).length;
       const ups = g.towers.filter((t) => t && t.level < 3).sort((a, b) => this.generic[b!.pad] - this.generic[a!.pad]);
@@ -82,4 +88,6 @@ export function runBot(g: Game, o: BotOptions): { won: boolean; lives: number; w
   return { won: g.phase === 'victory', lives: g.lives, wave: g.wave, time: g.time };
 }
 
-export const ALL_MIX: TowerId[] = ['bolzer', 'frost', 'rattler', 'donner', 'glut', 'funken', 'moerser', 'bolzer'];
+export const ALL_MIX: TowerId[] = ['bolzer', 'frost', 'rattler', 'aetzer', 'donner', 'glut', 'lanze', 'funken', 'leitstand', 'hangar', 'moerser', 'bolzer'];
+/** the original seven towers only – checks the game stays winnable without the new unlocks */
+export const CLASSIC_MIX: TowerId[] = ['bolzer', 'frost', 'rattler', 'donner', 'glut', 'funken', 'moerser', 'bolzer'];

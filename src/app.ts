@@ -231,9 +231,14 @@ export class App {
       this.hud?.update(dt);
       if (!this.attract) this.updateMusic(false);
       // flame loop
-      let flames = 0;
-      if (!this.attract && !this.paused) for (const t of g.towers) if (t && t.firing && t.def.kind === 'flame') flames++;
-      audio.setFlame(Math.min(1, flames * 0.45));
+      let flames = 0, lasers = 0;
+      if (!this.attract && !this.paused) for (const t of g.towers) {
+        if (!t || !t.firing) continue;
+        if (t.def.kind === 'flame') flames++;
+        else if (t.def.kind === 'laser') lasers += 0.6 + (t.heat[0] ?? 0) * 0.6;
+      }
+      audio.setLoop('flame', Math.min(1, flames * 0.45));
+      audio.setLoop('laser', Math.min(1, lasers * 0.4));
     }
     if (this.playTimeAcc > 5) {
       this.save.stats.playTime += this.playTimeAcc;
@@ -285,9 +290,23 @@ export class App {
         if (t.def.kind === 'gun') audio.play(t.level === 3 ? (t.spec === 0 ? 'sniper' : 'twin') : 'gun', { pan, vol: 0.55 });
         else if (t.def.kind === 'minigun') audio.play('mg', { pan, vol: 0.4, pitch: t.level === 3 && t.spec === 0 ? 1.2 : 1 });
         else if (t.def.kind === 'tesla') audio.play('zap', { pan, vol: 0.5, pitch: t.level === 3 && t.spec === 1 ? 0.8 : 1 });
+        else if (t.def.kind === 'drone') audio.play('drone', { pan: this.pan(ev.x), vol: 0.3, pitch: 0.9 + Math.random() * 0.25 });
         break;
       }
+      case 'telegraph':
+        audio.play('warn', { vol: 0.55 });
+        if (ev.tg.kind === 'charge') audio.play('charge', { pan: this.pan(ev.tg.x), vol: 0.6 });
+        break;
+      case 'bossability':
+        if (ev.kind === 'disable') { audio.play('thunder', { pan: this.pan(ev.x), vol: 0.9 }); audio.duck(0.4, 1.2); }
+        else if (ev.kind === 'quake') { audio.play('quake', { pan: this.pan(ev.x), vol: 1 }); audio.duck(0.4, 1.2); }
+        else if (ev.kind === 'ward') audio.play('ward', { pan: this.pan(ev.x), vol: 0.6 });
+        break;
+      case 'synergy': audio.play('synergy', { pan: this.pan(ev.x), vol: 0.35, pitch: ev.name === 'Unterbrochen!' ? 0.7 : 1 }); break;
+      case 'burrow': audio.play('burrow', { pan: this.pan(ev.e.x), vol: ev.e.def.boss ? 0.9 : 0.4, pitch: ev.e.def.boss ? 0.6 : 1 }); break;
+      case 'splat': audio.play('splat', { pan: this.pan(ev.x), vol: 0.35 }); break;
       case 'launch':
+        if (ev.kind === 'acid') { audio.play('acid', { pan: this.pan(ev.x), vol: 0.5, pitch: 0.9 + Math.random() * 0.2 }); break; }
         audio.play(ev.kind === 'mortar' ? 'mortar' : 'rocket', { pan: this.pan(ev.x), vol: ev.kind === 'heavy' ? 0.8 : 0.5, pitch: ev.kind === 'heavy' ? 0.75 : 1 });
         break;
       case 'explode':
@@ -303,7 +322,10 @@ export class App {
       case 'leak': audio.play('leak', { vol: 0.7 }); break;
       case 'wave': audio.play('wave', { vol: 0.6 }); break;
       case 'waveclear': audio.play('waveclear', { vol: 0.6 }); break;
-      case 'boss': audio.play('boss', { vol: ev.e.def.miniboss ? 0.6 : 0.9, pitch: ev.e.def.miniboss ? 1.25 : 1 }); break;
+      case 'boss':
+        audio.play('boss', { vol: ev.e.def.miniboss ? 0.6 : 0.9, pitch: ev.e.def.miniboss ? 1.25 : 1 });
+        if (!ev.e.def.miniboss) { audio.play('stinger', { vol: 0.8 }); audio.duck(0.25, 2.5); }
+        break;
       case 'phase': audio.play('boss', { vol: 0.8, pitch: 1.15 }); break;
       case 'shieldbreak': audio.play('shield', { pan: this.pan(ev.e.x), vol: 0.5 }); break;
       case 'ability':

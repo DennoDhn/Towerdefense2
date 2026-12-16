@@ -12,6 +12,10 @@ export const TOWER_COLORS: Record<TowerId, string> = {
   donner: '#5f7a45',
   funken: '#c9783a',
   moerser: '#6b6658',
+  lanze: '#b23a48',
+  aetzer: '#7fae3a',
+  hangar: '#5b6e86',
+  leitstand: '#c9a23a',
 };
 
 const STEEL = '#5d6266';
@@ -59,6 +63,29 @@ export function drawTowerBase(ctx: Ctx, type: TowerId, level: number, spec: numb
         ctx.restore();
       }
     }
+  } else if (type === 'hangar') {
+    rrect(ctx, -33, -33, 66, 66, 8);
+    litFill(ctx, STEEL, -33, -33, 33, 33);
+    rrect(ctx, -27, -27, 54, 54, 5);
+    litFill(ctx, '#3b4148', -27, -27, 27, 27, 1.4);
+    hazard(ctx, -27, -27, 54, 5);
+    hazard(ctx, -27, 22, 54, 5);
+    // landing marks
+    ctx.strokeStyle = 'rgba(255,230,160,0.55)';
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(0, 0, 16, 0, Math.PI * 2); ctx.stroke();
+    for (const [x, y] of [[-29, -29], [29, -29], [-29, 29], [29, 29]]) bolt(ctx, x, y);
+  } else if (type === 'leitstand') {
+    poly(ctx, 6, 33, 0);
+    litFill(ctx, STEEL, -30, -30, 30, 30);
+    poly(ctx, 6, 26, 0);
+    litFill(ctx, '#4a4436', -24, -24, 24, 24, 1.5);
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 + Math.PI / 6;
+      bolt(ctx, Math.cos(a) * 26, Math.sin(a) * 26);
+    }
+    circle(ctx, 0, 0, 18);
+    ctx.strokeStyle = 'rgba(255,210,90,0.35)'; ctx.lineWidth = 2; ctx.stroke();
   } else {
     poly(ctx, 8, 33, Math.PI / 8);
     litFill(ctx, STEEL, -28, -28, 28, 28);
@@ -82,6 +109,30 @@ export function drawTowerBase(ctx: Ctx, type: TowerId, level: number, spec: numb
       ctx.fill();
     }
     ctx.restore();
+  }
+  // ── visible upgrade dressing: armour plates, warning lamps, brass rim
+  if (level >= 1) {
+    const n = level >= 2 ? 8 : 4;
+    for (let i = 0; i < n; i++) {
+      ctx.save();
+      ctx.rotate((i / n) * Math.PI * 2 + Math.PI / 4);
+      rrect(ctx, 30, -7, 8, 14, 2);
+      litFill(ctx, level >= 3 ? '#7a6a48' : '#6a6e70', 30, -7, 38, 7, 1.5);
+      ctx.restore();
+    }
+  }
+  if (level >= 2) {
+    for (const a of [Math.PI * 0.75, Math.PI * 0.25]) {
+      circle(ctx, Math.cos(a) * 33, Math.sin(a) * 33, 3);
+      ctx.fillStyle = level >= 3 ? '#ffcf4a' : '#e0583a'; ctx.fill();
+      ctx.lineWidth = 1; ctx.strokeStyle = INK; ctx.stroke();
+    }
+  }
+  if (level >= 3) {
+    ctx.beginPath();
+    ctx.arc(0, 0, 39, 0, Math.PI * 2);
+    ctx.lineWidth = 3.5; ctx.strokeStyle = INK; ctx.stroke();
+    ctx.lineWidth = 2; ctx.strokeStyle = spec === 0 ? '#e8b64a' : '#7fd8ff'; ctx.stroke();
   }
   // level pips
   const pips = Math.min(level, 2) + 1;
@@ -286,6 +337,84 @@ export function drawTurret(ctx: Ctx, type: TowerId, level: number, spec: number)
       }
       break;
     }
+    case 'lanze': {
+      const focus = level === 3 && spec === 0;
+      const prism = level === 3 && spec === 1;
+      // housing
+      rrect(ctx, -18, -12, 30, 24, 6);
+      litFill(ctx, '#4a4044', -18, -12, 12, 12);
+      // heat coils
+      const coils = 2 + L + (focus ? 2 : 0);
+      for (let i = 0; i < coils; i++) {
+        const x = -14 + i * (22 / coils);
+        for (const sd of [-1, 1]) {
+          rrect(ctx, x, sd * 12 - 3, 4, 6, 1.5);
+          ctx.fillStyle = '#c9783a'; ctx.fill(); ctx.lineWidth = 1; ctx.strokeStyle = INK; ctx.stroke();
+        }
+      }
+      // emitter tube
+      const len = 22 + L * 4 + (focus ? 10 : 0);
+      barrel(ctx, 8, 0, len, focus ? 11 : 8, '#3d3a3e');
+      for (let i = 0; i < 2 + L; i++) {
+        rrect(ctx, 12 + i * (len / (2 + L)), -(focus ? 7.5 : 6), 3, focus ? 15 : 12, 1);
+        ctx.fillStyle = acc; ctx.fill();
+      }
+      if (prism) {
+        ctx.beginPath(); ctx.moveTo(8 + len, -9); ctx.lineTo(8 + len + 12, 0); ctx.lineTo(8 + len, 9); ctx.closePath();
+        litFill(ctx, '#b8f0ff', 8 + len, -9, 20 + len, 9, 1.4);
+      } else {
+        circle(ctx, 8 + len, 0, focus ? 7 : 5);
+        radialFill(ctx, '#ff9aa8', 8 + len, 0, focus ? 7 : 5, 1.2);
+      }
+      circle(ctx, -4, 0, 6);
+      radialFill(ctx, acc, -4, 0, 6, 1.4);
+      break;
+    }
+    case 'aetzer': {
+      const plague = level === 3 && spec === 0;
+      const diss = level === 3 && spec === 1;
+      const liquid = plague ? '#9bff3a' : diss ? '#e8ff5a' : '#7fe04a';
+      const tanks = diss ? 1 : plague ? 3 : 1 + Math.min(1, L);
+      for (let i = 0; i < tanks; i++) {
+        const y = (i - (tanks - 1) / 2) * 12;
+        const r = diss ? 13 : 8 + L;
+        circle(ctx, -12, y, r);
+        litFill(ctx, '#d8e8d0', -12 - r, y - r, -12 + r, y + r, 1.6);
+        // liquid level
+        ctx.save(); circle(ctx, -12, y, r - 2); ctx.clip();
+        ctx.fillStyle = liquid; ctx.fillRect(-12 - r, y - r * 0.2, r * 2, r * 2);
+        ctx.fillStyle = 'rgba(255,255,255,0.5)'; ctx.fillRect(-12 - r * 0.5, y - r * 0.6, r * 0.4, r * 0.4);
+        ctx.restore();
+      }
+      rrect(ctx, -4, -9, 16, 18, 4);
+      litFill(ctx, '#55603a', -4, -9, 12, 9);
+      barrel(ctx, 10, 0, 16 + L * 3, 8, '#4a4f3a');
+      rrect(ctx, 24 + L * 3, -6, 6, 12, 2);
+      litFill(ctx, '#7a8a4a', 24, -6, 30, 6, 1.4);
+      if (plague) { glowDot(ctx, -12, 0, 10, '#9bff3a'); }
+      break;
+    }
+    case 'hangar': {
+      // radar mast (the dish spins in the dynamic layer)
+      rrect(ctx, -9, -9, 18, 18, 4);
+      litFill(ctx, acc, -9, -9, 9, 9);
+      bolt(ctx, 0, 0, 2.5);
+      break;
+    }
+    case 'leitstand': {
+      const radar = level === 3 && spec === 1;
+      const cmd = level === 3 && spec === 0;
+      circle(ctx, 0, 0, 13 + L);
+      litFill(ctx, '#8a7a4a', -14, -14, 14, 14, 1.6);
+      if (cmd) {
+        rrect(ctx, -12, -8, 24, 16, 3);
+        litFill(ctx, '#3a3f44', -12, -8, 12, 8, 1.4);
+        for (let i = 0; i < 3; i++) { ctx.fillStyle = i === 1 ? '#5cff9a' : '#ffd34a'; ctx.fillRect(-8 + i * 6, -4, 4, 3); }
+      }
+      circle(ctx, 0, 0, radar ? 5 : 4);
+      ctx.fillStyle = '#2a2a2a'; ctx.fill();
+      break;
+    }
     case 'moerser': {
       const how = level === 3 && spec === 0;
       const clu = level === 3 && spec === 1;
@@ -361,6 +490,37 @@ export function drawTurretDynamic(ctx: Ctx, type: TowerId, level: number, spec: 
       ctx.stroke();
     }
     ctx.globalCompositeOperation = 'source-over';
+  } else if (type === 'lanze') {
+    const p = 0.6 + Math.sin(time * 6) * 0.2 + (firing ? 0.6 : 0);
+    const len = 22 + L * 4 + (level === 3 && spec === 0 ? 10 : 0);
+    ctx.globalCompositeOperation = 'lighter';
+    glowDot(ctx, 8 + len, 0, 7 * p, level === 3 && spec === 1 ? '#9fe8ff' : '#ff4a6a');
+    ctx.globalCompositeOperation = 'source-over';
+  } else if (type === 'hangar' || type === 'leitstand') {
+    // rotating dish
+    const big = type === 'leitstand' && level === 3 && spec === 1;
+    const r = type === 'hangar' ? 11 : big ? 22 : 12 + L * 2;
+    ctx.save();
+    ctx.rotate(time * (type === 'hangar' ? 1.6 : big ? 0.9 : 1.3));
+    ctx.beginPath();
+    ctx.ellipse(r * 0.35, 0, r * 0.4, r, 0, -Math.PI / 2, Math.PI / 2);
+    ctx.closePath();
+    ctx.fillStyle = '#d8d2c2'; ctx.fill();
+    ctx.lineWidth = 1.4; ctx.strokeStyle = INK; ctx.stroke();
+    ctx.fillStyle = '#6a6458';
+    ctx.fillRect(0, -1.5, r * 0.8, 3);
+    ctx.restore();
+    if (type === 'leitstand') {
+      const blink = Math.sin(time * 4) > 0.3;
+      ctx.globalCompositeOperation = 'lighter';
+      glowDot(ctx, 0, 0, blink ? 8 : 4, '#ffd24a');
+      ctx.globalCompositeOperation = 'source-over';
+    }
+  } else if (type === 'aetzer') {
+    const p = 0.5 + Math.sin(time * 4) * 0.2;
+    ctx.globalCompositeOperation = 'lighter';
+    glowDot(ctx, -12, 0, 8 * p, '#8aff4a');
+    ctx.globalCompositeOperation = 'source-over';
   }
 }
 
@@ -372,6 +532,8 @@ export function muzzleLen(type: TowerId, level: number, spec: number): number {
     case 'rattler': return 40 + L * 3 + (level === 3 && spec === 0 ? 6 : 0);
     case 'glut': return 34 + L * 3;
     case 'moerser': return 30;
+    case 'lanze': return 30 + L * 4 + (level === 3 && spec === 0 ? 10 : 0);
+    case 'aetzer': return 28 + L * 3;
     default: return 22;
   }
 }

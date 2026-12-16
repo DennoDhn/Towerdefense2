@@ -5,15 +5,15 @@ import { ENEMIES } from './enemies';
 /** Approximate threat value of one enemy (used for budget-based wave generation). */
 const COST: Partial<Record<EnemyId, number>> = {
   krabbler: 1, flitzer: 1, schwarm: 0.35, panzer: 3.2, drohne: 1.4, schild: 3.4, brueter: 3.6,
-  heiler: 3.2, glutkaefer: 2.6, zeppelin: 6,
+  heiler: 3.2, glutkaefer: 2.6, zeppelin: 6, schleicher: 3, stoerer: 5, graeber: 4.6,
 };
 
 const UNLOCK_AT: [EnemyId, number][] = [
   ['krabbler', 0], ['flitzer', 1], ['panzer', 2], ['schwarm', 3], ['drohne', 3], ['schild', 5],
-  ['brueter', 6], ['heiler', 8], ['glutkaefer', 9], ['zeppelin', 11],
+  ['brueter', 6], ['schleicher', 7], ['heiler', 8], ['glutkaefer', 9], ['graeber', 10], ['zeppelin', 11], ['stoerer', 13],
 ];
 
-const BOSS_CYCLE: EnemyId[] = ['brecher', 'koloss', 'walze', 'mutter', 'brecher', 'hochofen', 'walze', 'rostkoenig'];
+const BOSS_CYCLE: EnemyId[] = ['brecher', 'koloss', 'walze', 'mutter', 'kaefermutter', 'kesselwurm', 'brecher', 'hochofen', 'walze', 'sturmfestung', 'kaefermutter', 'rostkoenig'];
 
 /** Procedural wave n (0-based) for endless mode. Deterministic for a given seed. */
 export function endlessWave(n: number, seed: number, map: MapDef): WaveDef {
