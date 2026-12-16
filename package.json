@@ -1,7 +1,7 @@
 {
   "name": "boltwerk",
   "private": true,
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "BOLTWERK – ein Tower-Defense-Spiel gegen den Rostschwarm (PWA)",
   "type": "module",
   "scripts": {
