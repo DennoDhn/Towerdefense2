@@ -12,12 +12,16 @@ import { audio } from '../audio/audio';
 import { h, svgEl, onTap, clear } from './dom';
 import { ICONS } from './icons';
 import { formatNum } from '../core/math';
+import { MAX_LEVEL, levelXp, rankTitle } from '../core/career';
 
 const iconCache = new Map<string, string>();
 export function tIcon(type: TowerId, level = 0, spec = -1): string {
   const k = `${type}:${level}:${spec}`;
   if (!iconCache.has(k)) iconCache.set(k, towerIcon(type, level, spec));
   return iconCache.get(k)!;
+}
+export function clearIconCache() {
+  for (const k of [...iconCache.keys()]) if (!k.startsWith('e:')) iconCache.delete(k);
 }
 export function eIcon(type: keyof typeof ENEMIES): string {
   const k = 'e:' + type;
@@ -101,9 +105,10 @@ export class Hud {
     app.ui.append(this.root);
     this.build();
     if (!app.save.tutorial && g.cfg.map.id === 'scrap' && g.cfg.mode === 'campaign' && g.wave === 0) this.tutorialStep = 0;
-    this.banner(g.cfg.map.name, g.cfg.mode === 'nightmare' ? 'Albtraum' : g.cfg.mode === 'endless' ? 'Endlos-Modus' : g.cfg.mode === 'daily' ? 'Tagesauftrag' : g.cfg.map.subtitle);
-    if (g.cfg.mods.label.length && g.cfg.mode === 'daily') {
-      setTimeout(() => this.toast(h('div', null, h('h4', null, 'Heutige Bedingungen'), ...g.cfg.mods.label.map((l) => h('p', null, '• ' + l))), 8000), 1500);
+    const MODE_LABEL: Partial<Record<string, string>> = { nightmare: 'Albtraum', endless: 'Endlos-Modus', daily: 'Tagesauftrag', weekly: 'Wochenoperation', recruit: 'Rekrut', bossrush: 'Bossjagd' };
+    this.banner(g.cfg.map.name, MODE_LABEL[g.cfg.mode] ?? g.cfg.map.subtitle);
+    if (g.cfg.mods.label.length && g.cfg.mode !== 'campaign') {
+      setTimeout(() => this.toast(h('div', null, h('h4', null, g.cfg.mode === 'daily' || g.cfg.mode === 'weekly' ? 'Bedingungen' : MODE_LABEL[g.cfg.mode] ?? ''), ...g.cfg.mods.label.map((l) => h('p', null, '• ' + l))), 8000), 1500);
     }
   }
 
@@ -383,7 +388,7 @@ export class Hud {
       el.addEventListener('pointerleave', (e) => { if ((e as PointerEvent).pointerType === 'mouse' && this.pendingBuild !== t) { this.hideTip(); this.app.overlay.preview = null; } });
       onTap(el, (e) => {
         if (banned) { audio.play('error'); return; }
-        if (e.pointerType === 'mouse' || this.pendingBuild === t) this.tryBuild(t);
+        if (e.pointerType === 'mouse' || this.pendingBuild === t || !this.app.save.settings.touchConfirm) this.tryBuild(t);
         else {
           this.pendingBuild = t;
           for (const b of radial.querySelectorAll('.rbtn')) b.classList.remove('sel', 'confirm');
@@ -751,8 +756,9 @@ export class Hud {
     const won = r.won;
     let title = won ? 'Sieg!' : 'Niederlage';
     if (r.mode === 'endless') title = `Welle ${r.wave} erreicht`;
+    if (r.mode === 'bossrush') title = won ? 'Alle Bosse besiegt!' : `${r.cleared}/9 Bosse`;
     const stars = h('div', { class: 'bigstars' });
-    if (won && r.mode !== 'endless') for (let i = 0; i < 3; i++) stars.append(h('span', { class: i < r.stars ? 'on' : '', style: `animation-delay:${0.2 + i * 0.25}s` }, '★'));
+    if (won && r.mode !== 'endless' && r.mode !== 'recruit') for (let i = 0; i < 3; i++) stars.append(h('span', { class: i < r.stars ? 'on' : '', style: `animation-delay:${0.2 + i * 0.25}s` }, '★'));
     const rewards = h('div', { class: 'rewards' });
     reward.lines.forEach((l, i) => rewards.append(h('div', { style: `animation-delay:${0.4 + i * 0.12}s` }, h('span', null, l.label), h('b', null, `+${l.n}`))));
     const total = h('b', null, '0');
@@ -765,6 +771,14 @@ export class Hud {
       if (f < 1) requestAnimationFrame(tick);
     };
     setTimeout(() => requestAnimationFrame(tick), 500);
+    // commander XP, level-ups and contracts
+    const c = this.app.save.career;
+    const career = h('div', { class: 'career-gain' },
+      h('div', { class: 'cg-head' }, h('span', { class: 'rk' }, String(c.level)), h('span', null, rankTitle(c.level)), h('b', null, `+${reward.xp} EP`)),
+      h('div', { class: 'xpbar' }, h('span', { style: `width:${c.level >= MAX_LEVEL ? 100 : Math.round((c.xp / levelXp(c.level)) * 100)}%` })),
+      ...reward.levelUps.map((u) => h('div', { class: 'cg-up' }, `▲ Rang ${u.level}! +${u.cogs} Zahnräder${u.unlocks.length ? ' · ' + u.unlocks.join(' · ') : ''}`)),
+      ...reward.contracts.map((t) => h('div', { class: 'cg-contract' }, '✔ Auftrag erfüllt: ' + t)));
+    if (reward.levelUps.length) setTimeout(() => audio.play('rank'), 1400);
     const btns = h('div', { class: 'btns' });
     const mapIdx = MAPS.indexOf(g.cfg.map);
     if (won && r.mode === 'campaign' && mapIdx < MAPS.length - 1) {
@@ -790,6 +804,7 @@ export class Hud {
         h('div', null, h('b', null, `${Math.floor(g.time / 60)}:${String(Math.floor(g.time % 60)).padStart(2, '0')}`), 'Zeit'),
       ),
       rewards,
+      career,
       tip,
       btns,
     );
@@ -806,7 +821,13 @@ function defeatTip(g: Game): string {
     'Tipp: Zahnräder aus jedem Einsatz kannst du in der Werkstatt in dauerhafte Verbesserungen investieren.',
     'Tipp: Spezialisierungen ab Stufe 3 verändern Türme grundlegend – probiere beide Varianten aus.',
     'Tipp: Der Funkenturm verursacht doppelten Schaden an Energieschilden.',
+    'Tipp: Kombiniere Schadensarten – Frost auf brennende Gegner löst einen Thermoschock aus, Feuer auf vergiftete eine Verpuffung.',
+    'Tipp: Der Ätzer zersetzt Panzerung. Danach treffen auch einfache kinetische Türme schwere Ziele hart.',
+    'Tipp: Ein Leitstand verstärkt alle Türme in seiner Nähe – platziere ihn im Zentrum deiner Abwehr.',
+    'Tipp: Bosse kündigen Spezialangriffe an. Betäube sie während der Warnung (Funkenturm, Donner, EMP), um sie zu unterbrechen.',
   ];
+  if (g.enemies.some((e) => e.def.stealth)) return 'Tipp: Schleicher sind getarnt und nur aus der Nähe sichtbar. Ein Leitstand mit Radar enttarnt sie für alle Türme.';
+  if (g.enemies.some((e) => e.def.jammer)) return 'Tipp: Störer bremsen die Feuerrate naher Türme – schalte sie mit Reichweite (Lanze, Mörser) zuerst aus.';
   if (flying) return 'Tipp: Fliegende Gegner überwinden Flammenwerfer und Mörser – sorge für genug Flugabwehr (Bolzer, Rattler, Raketen, Funkenturm).';
   return tips[Math.floor(Math.random() * tips.length)];
 }

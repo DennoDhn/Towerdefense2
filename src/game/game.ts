@@ -435,7 +435,7 @@ export class Game {
       // all running waves done
       let bonus = 0;
       while (this.cleared < this.wave) {
-        bonus += 30 + this.cleared * 9;
+        bonus += this.cfg.mode === 'bossrush' ? 150 + this.cleared * 45 : 30 + this.cleared * 9;
         this.cleared++;
       }
       // interest on banked gold (workshop perk)

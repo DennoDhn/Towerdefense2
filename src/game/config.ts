@@ -2,7 +2,7 @@ import type { MapDef, Modifiers, TowerId } from '../data/types';
 import type { AbilityId } from './types';
 import { TOWER_ORDER } from '../data/towers';
 
-export type GameMode = 'campaign' | 'nightmare' | 'endless' | 'daily';
+export type GameMode = 'campaign' | 'nightmare' | 'endless' | 'daily' | 'recruit' | 'weekly' | 'bossrush';
 
 /** Everything permanent progression contributes to a run. */
 export interface MetaBonuses {

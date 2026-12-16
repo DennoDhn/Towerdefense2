@@ -135,7 +135,7 @@ export const ENEMIES: Record<EnemyId, EnemyDef> = {
       ] },
   },
   kesselwurm: {
-    id: 'kesselwurm', name: 'Der Kesselwurm', hp: 10000, speed: 20, armor: 10, bounty: 450, lifeDmg: 20, size: 44,
+    id: 'kesselwurm', name: 'Der Kesselwurm', hp: 9000, speed: 20, armor: 10, bounty: 450, lifeDmg: 20, size: 44,
     burrow: { every: 9, dur: 2.6 }, resist: { toxic: 0.5 },
     desc: 'Ein Bohrwurm aus Kesselplatten. Taucht unter, bricht wieder hervor und erschüttert die Erde.',
     weakness: 'Säure gegen die Panzerung, Laser für hohen Dauerschaden',

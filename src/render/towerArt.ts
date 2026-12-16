@@ -18,8 +18,21 @@ export const TOWER_COLORS: Record<TowerId, string> = {
   leitstand: '#c9a23a',
 };
 
-const STEEL = '#5d6266';
-const DARK = '#3a3d40';
+let STEEL = '#5d6266';
+let DARK = '#3a3d40';
+let TRIM = '#6a6e70';
+let paintId = 'werk';
+
+/** cosmetic paint job: changes hull colours of every tower (callers must flush sprite caches) */
+export function setPaint(p: { id: string; steel: string; dark: string; trim: string }): boolean {
+  if (p.id === paintId) return false;
+  paintId = p.id;
+  STEEL = p.steel;
+  DARK = p.dark;
+  TRIM = p.trim;
+  return true;
+}
+export const currentPaint = () => paintId;
 
 /** Base plate (not rotating). Drawn centred, ~72 units across. */
 export function drawTowerBase(ctx: Ctx, type: TowerId, level: number, spec: number) {
@@ -117,7 +130,7 @@ export function drawTowerBase(ctx: Ctx, type: TowerId, level: number, spec: numb
       ctx.save();
       ctx.rotate((i / n) * Math.PI * 2 + Math.PI / 4);
       rrect(ctx, 30, -7, 8, 14, 2);
-      litFill(ctx, level >= 3 ? '#7a6a48' : '#6a6e70', 30, -7, 38, 7, 1.5);
+      litFill(ctx, level >= 3 ? '#7a6a48' : TRIM, 30, -7, 38, 7, 1.5);
       ctx.restore();
     }
   }

@@ -3,18 +3,20 @@ import { MAPS } from '../data/maps';
 import { ENEMIES, ENEMY_ORDER } from '../data/enemies';
 import { WORKSHOP, type WorkshopItem } from '../data/workshop';
 import { ACHIEVEMENTS } from '../data/achievements';
-import { dailyChallenge, dailyKey } from '../data/modifiers';
+import { dailyChallenge, dailyKey, weeklyChallenge, weeklyKey } from '../data/modifiers';
+import { PAINTS, contractText, levelXp, paintUnlocked, rankTitle, rerollContract, MAX_LEVEL } from '../core/career';
 import { TOWERS } from '../data/towers';
 import type { TowerId } from '../data/types';
 import { buildMapArt } from '../render/mapArt';
 import { audio } from '../audio/audio';
-import { resetSave } from '../core/save';
+import { resetSave, exportSave, importSave } from '../core/save';
 import { formatNum } from '../core/math';
 import { h, svgEl, onTap, clear } from './dom';
 import { ICONS, type IconName } from './icons';
 import { tIcon, eIcon } from './hud';
 
 export type ScreenId = 'title' | 'maps' | 'workshop' | 'archive' | 'settings' | 'daily';
+type WsTab = WorkshopItem['group'] | 'paint';
 
 const thumbCache = new Map<string, string>();
 function mapThumb(idx: number): string {
@@ -50,8 +52,8 @@ export class Menus {
   private layer: HTMLElement;
   current: ScreenId | null = null;
   private selMap = 0;
-  private wsTab: WorkshopItem['group'] = 'towers';
-  private arTab: 'enemies' | 'achievements' | 'stats' = 'enemies';
+  private wsTab: WsTab = 'towers';
+  private arTab: 'enemies' | 'towers' | 'achievements' | 'stats' = 'enemies';
 
   constructor(private app: App) {
     this.layer = h('div', { class: 'layer' });
@@ -69,7 +71,8 @@ export class Menus {
   isUnlocked(i: number) {
     const own = this.app.save.maps[MAPS[i].id];
     // a map stays open once played, so inserting new maps never locks old progress
-    return i === 0 || (this.app.save.maps[MAPS[i - 1].id]?.stars ?? 0) > 0 || (own?.plays ?? 0) > 0 || (own?.stars ?? 0) > 0;
+    const prev = i > 0 ? this.app.save.maps[MAPS[i - 1].id] : undefined;
+    return i === 0 || (prev?.stars ?? 0) > 0 || (prev?.recruit ?? 0) > 0 || (own?.plays ?? 0) > 0 || (own?.stars ?? 0) > 0;
   }
 
   hide() {
@@ -92,6 +95,14 @@ export class Menus {
     return h('div', { class: 'hud-chip cog-count', title: 'Zahnräder' }, svgEl(ICONS.cog), formatNum(this.app.save.cogs));
   }
 
+  private rankChip() {
+    const c = this.app.save.career;
+    const f = c.level >= MAX_LEVEL ? 1 : c.xp / levelXp(c.level);
+    return h('div', { class: 'hud-chip rank-chip', title: `${c.xp} / ${levelXp(c.level)} EP` },
+      h('span', { class: 'rk' }, String(c.level)),
+      h('span', { class: 'rk-body' }, h('span', null, rankTitle(c.level)), h('span', { class: 'xpbar' }, h('span', { style: `width:${Math.round(f * 100)}%` }))));
+  }
+
   private btn(label: string, icon: IconName | null, cls: string, fn: () => void, badge?: string) {
     const b = h('button', { class: 'btn ' + cls }, icon ? svgEl(ICONS[icon]) : null, label, badge ? h('span', { class: 'badge' }, badge) : null);
     onTap(b, () => { audio.play('click'); fn(); });
@@ -107,6 +118,8 @@ export class Menus {
       const r = s.workshop[w.id] ?? 0;
       return r < w.costs.length && w.costs[r] > 0 && w.costs[r] <= s.cogs && (!w.req || (s.workshop[w.req.id] ?? 0) >= w.req.rank);
     });
+    const wk = weeklyKey();
+    const opsNew = !dailyDone || !s.weekly.done[wk] || s.contracts.list.some((c) => c.prog > 0);
     const btns = h('div', { class: 'menu-buttons' });
     if (s.run) {
       const m = MAPS.find((x) => x.id === s.run!.mapId);
@@ -114,20 +127,20 @@ export class Menus {
     }
     btns.append(
       this.btn('Feldzug', 'flag', s.run ? 'dark' : 'big', () => this.show('maps')),
-      this.btn('Tagesauftrag', 'calendar', 'dark', () => this.show('daily'), dailyDone ? undefined : 'Neu'),
+      this.btn('Einsätze', 'calendar', 'dark', () => this.show('daily'), opsNew ? (dailyDone ? '!' : 'Neu') : undefined),
       this.btn('Werkstatt', 'cog', 'dark', () => this.show('workshop'), affordable ? '!' : undefined),
       this.btn('Archiv', 'book', 'dark', () => this.show('archive')),
     );
     const settings = h('button', { class: 'icon-btn', title: 'Einstellungen' }, svgEl(ICONS.gear));
     onTap(settings, () => { audio.play('click'); this.show('settings'); });
     return h('div', { class: 'screen' },
-      h('div', { class: 'corner' }, this.cogs(), settings),
+      h('div', { class: 'corner' }, this.rankChip(), this.cogs(), settings),
       h('div', { class: 'title-wrap' },
         h('div', { class: 'logo' }, 'BOLTWERK'),
         h('div', { class: 'logo-sub' }, 'Bastion gegen den Rostschwarm'),
         btns,
       ),
-      h('div', { class: 'footer-note' }, 'Offline spielbar · Fortschritt wird lokal gespeichert · v1.0'),
+      h('div', { class: 'footer-note' }, 'Offline spielbar · Fortschritt wird lokal gespeichert · v2.0'),
     );
   }
 
@@ -147,12 +160,18 @@ export class Menus {
         info.textContent = `Gewinne „${MAPS[i - 1].name}“, um diese Karte freizuschalten.`;
         return;
       }
-      info.textContent = `${m.waves.length} Wellen · Startgold ${m.startGold}${won ? '' : ' · Albtraum & Endlos nach dem ersten Sieg'}`;
-      modes.append(this.btn('Feldzug', 'play', 'big', () => this.app.startRun({ mapIdx: i, mode: 'campaign' })));
+      const rec: string[] = [];
+      if (mp?.fastest) rec.push(`Bestzeit ${Math.floor(mp.fastest / 60)}:${String(mp.fastest % 60).padStart(2, '0')}`);
+      if (mp?.bossrush) rec.push(`Bossjagd ${mp.bossrush}/9`);
+      info.textContent = `${m.waves.length} Wellen · Startgold ${m.startGold}${won ? '' : ' · Albtraum, Endlos & Bossjagd nach dem ersten Sieg'}${rec.length ? ' · ' + rec.join(' · ') : ''}`;
+      const recruit = this.btn('Rekrut', 'heart', 'dark small', () => this.app.startRun({ mapIdx: i, mode: 'recruit' }));
+      recruit.title = 'Leichter Schwierigkeitsgrad: schwächere Gegner, halbe Belohnung';
+      modes.append(recruit, this.btn('Feldzug', 'play', 'big', () => this.app.startRun({ mapIdx: i, mode: 'campaign' })));
       const night = this.btn('Albtraum', 'moon', 'red', () => this.app.startRun({ mapIdx: i, mode: 'nightmare' }));
       const endless = this.btn('Endlos', 'infinity', 'cyan', () => this.app.startRun({ mapIdx: i, mode: 'endless' }));
-      if (!won) { night.classList.add('disabled'); endless.classList.add('disabled'); night.setAttribute('disabled', ''); endless.setAttribute('disabled', ''); }
-      modes.append(night, endless);
+      const rush = this.btn('Bossjagd', 'skull', 'red', () => this.app.startRun({ mapIdx: i, mode: 'bossrush' }));
+      for (const b of [night, endless, rush]) if (!won) { b.classList.add('disabled'); b.setAttribute('disabled', ''); }
+      modes.append(night, endless, rush);
     };
     MAPS.forEach((m, i) => {
       const mp = s.maps[m.id];
@@ -194,13 +213,33 @@ export class Menus {
     const cogEl = this.cogs();
     const render = () => {
       clear(tabs);
-      for (const [id, label] of [['towers', 'Türme'], ['base', 'Basis'], ['abilities', 'Fähigkeiten']] as [WorkshopItem['group'], string][]) {
+      for (const [id, label] of [['towers', 'Türme'], ['base', 'Basis'], ['abilities', 'Fähigkeiten'], ['paint', 'Lackierung']] as [WsTab, string][]) {
         const t = h('button', { class: 'tab' + (this.wsTab === id ? ' on' : '') }, label);
         onTap(t, () => { this.wsTab = id; audio.play('click'); render(); });
         tabs.append(t);
       }
       clear(body);
       const grid = h('div', { class: 'grid' });
+      if (this.wsTab === 'paint') {
+        PAINTS.forEach((p, idx) => {
+          const ok = paintUnlocked(s, p);
+          const on = s.settings.paint === p.id || (p.id === 'werk' && !PAINTS.some((q) => q.id === s.settings.paint));
+          const sw = h('div', { class: 'swatch', style: `background:linear-gradient(135deg, ${p.steel} 0 45%, ${p.dark} 45% 75%, ${p.trim} 75%)` });
+          let action: HTMLElement;
+          if (on) action = h('span', { class: 'tag', style: 'color:var(--gold)' }, '✔ Aktiv');
+          else if (!ok) action = h('span', { class: 'tag' }, svgEl(ICONS.lock), ' ' + p.hint);
+          else {
+            action = h('button', { class: 'btn small' }, 'Lackieren');
+            onTap(action, () => { s.settings.paint = p.id; audio.play('upgrade'); this.app.applySettings(); this.app.persist(); render(); });
+          }
+          grid.append(h('div', { class: 'witem panel' + (ok ? '' : ' locked'), style: `animation-delay:${idx * 0.03}s` },
+            h('div', { class: 'wi-icon' }, ok ? h('img', { src: tIcon('bolzer', 3, 1) }) : sw),
+            h('div', { class: 'wi-body' }, h('h4', null, p.name), h('p', null, 'Rein kosmetisch – lackiert die Panzerung aller Türme.'), h('div', null, sw.cloneNode(), action)),
+          ));
+        });
+        body.append(grid);
+        return;
+      }
       const items = WORKSHOP.filter((w) => w.group === this.wsTab);
       items.forEach((w, idx) => {
         const rank = s.workshop[w.id] ?? 0;
@@ -258,7 +297,7 @@ export class Menus {
     const body = h('div', { class: 'scroll', style: 'flex:1;width:100%;display:flex;justify-content:center' });
     const render = () => {
       clear(tabs);
-      for (const [id, label] of [['enemies', 'Gegner'], ['achievements', 'Auszeichnungen'], ['stats', 'Statistik']] as [typeof this.arTab, string][]) {
+      for (const [id, label] of [['enemies', 'Gegner'], ['towers', 'Türme'], ['achievements', 'Auszeichnungen'], ['stats', 'Statistik']] as [typeof this.arTab, string][]) {
         const t = h('button', { class: 'tab' + (this.arTab === id ? ' on' : '') }, label);
         onTap(t, () => { this.arTab = id; audio.play('click'); render(); });
         tabs.append(t);
@@ -286,6 +325,27 @@ export class Menus {
           ));
         }
         body.append(grid);
+      } else if (this.arTab === 'towers') {
+        const grid = h('div', { class: 'egrid' });
+        for (const id of Object.keys(TOWERS) as TowerId[]) {
+          const d = TOWERS[id];
+          const specs = d.specs.map((sp) => {
+            const used = s.specsUsed.includes(`${id}:${sp.id}`);
+            return h('p', { class: used ? 'weak' : '' }, `${used ? '✔' : '○'} ${sp.name}: ${sp.desc}`);
+          });
+          grid.append(h('div', { class: 'ecard panel' },
+            h('img', { src: tIcon(id, 2, -1) }),
+            h('div', null, h('h4', null, `${d.name} · ${d.role}`), h('p', null, d.desc), ...specs),
+          ));
+        }
+        grid.append(h('div', { class: 'ecard panel' }, h('div', { class: 'medal', style: 'width:3rem;height:3rem' }, '⚗'),
+          h('div', null, h('h4', null, 'Synergien'),
+            h('p', null, 'Thermoschock: Frost trifft brennende Gegner – die Hitze entlädt sich als Bonusschaden.'),
+            h('p', null, 'Verpuffung: Feuer entzündet vergiftete Gegner – Explosion trifft alle in der Nähe.'),
+            h('p', null, 'Supraleitung: Energiewaffen (Funkenturm, Lanze) richten an unterkühlten Gegnern +35% Schaden an.'),
+            h('p', null, 'Säurefraß: Der Ätzer zersetzt Panzerung – davon profitieren alle kinetischen Türme.'),
+            h('p', null, 'Unterbrechen: Betäube einen Boss während seiner Warnung lange genug, und sein Angriff verpufft.'))));
+        body.append(grid);
       } else if (this.arTab === 'achievements') {
         const grid = h('div', { class: 'egrid' });
         for (const a of ACHIEVEMENTS) {
@@ -303,7 +363,11 @@ export class Menus {
           ['Einsätze', String(st.runs)], ['Siege', String(st.wins)], ['Zerstörte Gegner', formatNum(st.kills)],
           ['Besiegte Bosse', String(st.bossKills)], ['Erbeutetes Gold', formatNum(st.gold)], ['Gebaute Türme', String(st.towers)],
           ['Verdiente Zahnräder', formatNum(s.cogsEarned)], ['Auszeichnungen', `${s.achievements.length}/${ACHIEVEMENTS.length}`],
-          ['Spezialisierungen entdeckt', `${s.specsUsed.length}/14`], ['Tagesaufträge', String(s.daily.completed)],
+          ['Spezialisierungen entdeckt', `${s.specsUsed.length}/${Object.keys(TOWERS).length * 2}`], ['Tagesaufträge', String(s.daily.completed)],
+          ['Wochenoperationen', String(s.weekly.completed)], ['Erfüllte Aufträge', String(s.contracts.completed)],
+          ['Kommandantenrang', `${s.career.level} · ${rankTitle(s.career.level)}`],
+          ['Rekord: Synergien in einem Einsatz', String(s.records.synergies)], ['Rekord: Abschüsse in einem Einsatz', formatNum(s.records.maxKills)],
+          ['Bester Endlos-Lauf', String(Math.max(0, ...Object.values(s.maps).map((m) => m?.endless ?? 0)))],
           ['Spielzeit', `${hours} h ${mins} min`],
         ];
         const list = h('div', { class: 'statlist panel' });
@@ -318,29 +382,94 @@ export class Menus {
     );
   }
 
-  // ───────────────────────── daily ─────────────────────────
+  // ───────────────────────── operations hub (daily · weekly · contracts) ─────────────────────────
   private daily() {
     const s = this.app.save;
     const key = dailyKey();
     const d = dailyChallenge(key, MAPS.length);
-    const m = MAPS[d.mapIdx];
     const done = (s.daily.best[key] ?? 0) >= 99;
-    const unlockedMaps = MAPS.filter((_, i) => this.isUnlocked(i)).length;
-    const p = h('div', { class: 'panel', style: 'width:min(34rem,100%);padding:1rem;display:flex;flex-direction:column;gap:0.6rem;align-items:center;text-align:center' },
-      h('div', { class: 'thumb', style: `width:100%;aspect-ratio:16/9;border-radius:8px;border:2px solid #000;background:url(${mapThumb(d.mapIdx)}) center/cover` }),
-      h('h3', { style: 'color:var(--brass2);font-size:1.3rem' }, m.name),
-      h('div', { class: 'muted' }, `Auftrag vom ${key.split('-').reverse().join('.')}`),
-      h('div', { style: 'display:flex;flex-direction:column;gap:0.25rem' }, ...d.mods.label.map((l) => h('div', { class: 'tag', style: 'font-size:0.85rem' }, l))),
-      h('div', null, 'Belohnung: ', h('span', { class: 'cog-count' }, svgEl(ICONS.cog), '40'), ' + Serienbonus'),
-      h('div', { class: 'muted' }, `Aktuelle Serie: ${s.daily.streak} · Abgeschlossen: ${s.daily.completed}`),
-      done ? h('div', { style: 'color:var(--green);font-family:Bungee' }, '✔ Heute erledigt – morgen wartet ein neuer Auftrag') : null,
-      unlockedMaps < 2 && !done ? h('div', { class: 'muted', style: 'font-size:0.8rem' }, 'Hinweis: Tagesaufträge können auch Karten nutzen, die du noch nicht erreicht hast. Eine echte Herausforderung!') : null,
-      this.btn(done ? 'Erneut spielen (ohne Belohnung)' : 'Auftrag annehmen', 'play', done ? 'dark' : 'big', () => this.app.startRun({ mapIdx: d.mapIdx, mode: 'daily', dailyKey: key })),
-    );
+    const wk = weeklyKey();
+    const w = weeklyChallenge(wk, MAPS.length);
+    const wDone = !!s.weekly.done[wk];
+    const card = (title: string, sub: string, mapIdx: number, labels: string[], reward: string, isDone: boolean, doneText: string, start: () => void) =>
+      h('div', { class: 'panel op-card' },
+        h('div', { class: 'thumb', style: `background-image:url(${mapThumb(mapIdx)})` }, h('span', { class: 'op-kind' }, title)),
+        h('h3', null, MAPS[mapIdx].name),
+        h('div', { class: 'muted' }, sub),
+        h('div', { class: 'op-mods' }, ...labels.map((l) => h('div', { class: 'tag' }, l))),
+        h('div', null, 'Belohnung: ', h('span', { class: 'cog-count' }, svgEl(ICONS.cog), reward)),
+        isDone ? h('div', { class: 'op-done' }, '✔ ' + doneText) : null,
+        this.btn(isDone ? 'Erneut spielen' : 'Annehmen', 'play', isDone ? 'dark small' : 'big', start),
+      );
+    const daily = card('Tagesauftrag', `Vom ${key.split('-').reverse().join('.')} · Serie ${s.daily.streak}`, d.mapIdx, d.mods.label, '40 + Serie', done,
+      'Heute erledigt', () => this.app.startRun({ mapIdx: d.mapIdx, mode: 'daily', dailyKey: key }));
+    const weekly = card('Wochenoperation', `Kalenderwoche ${wk.split('-W')[1]} · schwer`, w.mapIdx, w.mods.label, '120', wDone,
+      'Diese Woche erledigt', () => this.app.startRun({ mapIdx: w.mapIdx, mode: 'weekly', weeklyKey: wk }));
+    const cs = s.contracts;
+    const list = h('div', { class: 'contracts' });
+    cs.list.forEach((c, i) => {
+      const f = Math.min(1, c.prog / c.goal);
+      const reroll = h('button', { class: 'btn dark small icon-only', title: 'Auftrag tauschen (einmal pro Einsatz)' }, '⟳');
+      if (!cs.reroll) { reroll.classList.add('disabled'); reroll.setAttribute('disabled', ''); }
+      onTap(reroll, () => { if (!cs.reroll) return; rerollContract(s, i); audio.play('click'); this.app.persist(); this.show('daily'); });
+      list.append(h('div', { class: 'contract' },
+        h('div', { class: 'c-body' },
+          h('div', null, contractText(c)),
+          h('div', { class: 'xpbar' }, h('span', { style: `width:${Math.round(f * 100)}%` })),
+          h('div', { class: 'muted', style: 'font-size:0.75rem' }, `${Math.min(c.prog, c.goal).toLocaleString('de-DE')} / ${c.goal.toLocaleString('de-DE')}`)),
+        h('span', { class: 'cog-count' }, svgEl(ICONS.cog), String(c.reward)),
+        reroll));
+    });
+    const contracts = h('div', { class: 'panel op-card' },
+      h('h3', null, 'Aufträge'),
+      h('div', { class: 'muted' }, 'Laufen über alle Modi. Fortschritt zählt am Ende jedes Einsatzes – auch bei Niederlagen.'),
+      list,
+      h('div', { class: 'muted', style: 'font-size:0.75rem' }, cs.reroll ? 'Du kannst einen Auftrag tauschen.' : 'Tauschen wieder möglich nach dem nächsten Einsatz.'),
+      h('div', { class: 'muted', style: 'font-size:0.75rem' }, `Erfüllt insgesamt: ${cs.completed}`));
     return h('div', { class: 'screen' },
-      h('div', { class: 'topbar' }, backButton(() => this.show('title')), h('h2', null, 'Tagesauftrag'), this.cogs()),
-      h('div', { class: 'scroll', style: 'flex:1;width:100%;display:flex;justify-content:center;align-items:flex-start' }, p),
+      h('div', { class: 'topbar' }, backButton(() => this.show('title')), h('h2', null, 'Einsätze'), this.cogs()),
+      h('div', { class: 'scroll', style: 'flex:1;width:100%' }, h('div', { class: 'ops' }, daily, weekly, contracts)),
     );
+  }
+
+  /** export / import of the save as a text code or file — no server involved */
+  private saveTools() {
+    const msg = h('div', { class: 'muted', style: 'font-size:0.78rem;min-height:1em' });
+    const exp = h('button', { class: 'btn dark small' }, 'Exportieren');
+    onTap(exp, () => {
+      this.app.persist(true);
+      const code = exportSave(this.app.save);
+      try {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([code], { type: 'text/plain' }));
+        a.download = `boltwerk-spielstand-${new Date().toISOString().slice(0, 10)}.txt`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+      } catch { /* download unsupported – clipboard below still works */ }
+      navigator.clipboard?.writeText(code).then(() => (msg.textContent = 'Datei gespeichert und Code in die Zwischenablage kopiert.'),
+        () => (msg.textContent = 'Datei gespeichert.'));
+      audio.play('click');
+    });
+    const ta = h('textarea', { class: 'import-box', rows: '2', placeholder: 'Spielstand-Code einfügen (BOLTWERK1:…)' }) as HTMLTextAreaElement;
+    const file = h('input', { type: 'file', accept: '.txt,text/plain', style: 'display:none' }) as HTMLInputElement;
+    const pick = h('button', { class: 'btn dark small' }, 'Datei…');
+    onTap(pick, () => file.click());
+    file.addEventListener('change', () => { file.files?.[0]?.text().then((t) => { ta.value = t.trim(); msg.textContent = 'Datei geladen – jetzt „Importieren“.'; }); });
+    let armed = false;
+    const imp = h('button', { class: 'btn small' }, 'Importieren');
+    onTap(imp, () => {
+      const data = importSave(ta.value);
+      if (!data) { msg.textContent = 'Ungültiger Code – bitte vollständig einfügen.'; audio.play('error'); armed = false; imp.textContent = 'Importieren'; return; }
+      if (!armed) { armed = true; imp.textContent = 'Überschreiben?'; msg.textContent = `Gefunden: Rang ${data.career.level}, ${data.stats.wins} Siege. Aktueller Stand wird ersetzt.`; return; }
+      this.app.save = data;
+      this.app.applySettings();
+      this.app.persist(true);
+      audio.play('upgrade');
+      this.show('title');
+    });
+    return h('div', { class: 'save-tools' },
+      h('div', { class: 'row' }, h('span', null, 'Spielstand sichern'), exp),
+      h('div', { class: 'row' }, ta, h('div', { style: 'display:flex;flex-direction:column;gap:0.3rem' }, pick, imp)), file, msg);
   }
 
   // ───────────────────────── settings ─────────────────────────
@@ -381,10 +510,12 @@ export class Menus {
       toggle('Schadenszahlen', () => s.dmgNumbers, (b) => (s.dmgNumbers = b)),
       toggle('Hohe Grafikqualität', () => s.quality === 'high', (b) => (s.quality = b ? 'high' : 'low')),
       toggle('Alle Reichweiten anzeigen', () => s.showRanges, (b) => (s.showRanges = b)),
+      toggle('Bauen per Touch bestätigen', () => s.touchConfirm, (b) => (s.touchConfirm = b)),
       h('div', { class: 'row' }, h('span', null, 'Anzeige'), fs),
+      this.saveTools(),
       h('div', { class: 'row' }, h('span', { class: 'muted', style: 'font-size:0.8rem' }, 'Speicherstand liegt nur auf diesem Gerät.'), reset),
       h('div', { class: 'muted', style: 'font-size:0.75rem;line-height:1.4' },
-        'Tastatur: Leertaste – Welle starten · F – Tempo · R – Reichweiten · Q/W/E – Fähigkeiten · 1–7 – Turm im Baumenü · U – Verbessern · S – Verkaufen · Esc – Pause'),
+        'Tastatur: Leertaste – Welle starten · F – Tempo · R – Reichweiten · Q/W/E – Fähigkeiten · 1–9, 0 – Turm im Baumenü · U – Verbessern · S – Verkaufen · Esc – Pause'),
       h('div', { class: 'muted', style: 'font-size:0.75rem' }, 'BOLTWERK · Grafik, Musik und Sound werden vollständig im Browser erzeugt. Schriften: Bungee & Chakra Petch (SIL OFL).'),
     );
     return h('div', { class: 'screen solid' },

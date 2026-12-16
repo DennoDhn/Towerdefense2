@@ -4,7 +4,11 @@ import { AutoPlayer, ALL_MIX } from './game/autoplay';
 import type { GameConfig, GameMode } from './game/config';
 import { MAPS, mapById } from './data/maps';
 import { NO_MODS, type Modifiers } from './data/types';
-import { NIGHTMARE, ENDLESS, dailyChallenge } from './data/modifiers';
+import { NIGHTMARE, ENDLESS, RECRUIT, BOSSRUSH, dailyChallenge, weeklyChallenge } from './data/modifiers';
+import { bossRushWaves } from './data/bossrush';
+import { ensureContracts, PAINTS, paintUnlocked } from './core/career';
+import { setPaint } from './render/towerArt';
+import { clearIconCache } from './ui/hud';
 import { metaFromWorkshop } from './data/workshop';
 import { Renderer, type UiOverlay } from './render/renderer';
 import { audio } from './audio/audio';
@@ -18,6 +22,7 @@ export interface RunOptions {
   mapIdx: number;
   mode: GameMode;
   dailyKey?: string;
+  weeklyKey?: string;
 }
 
 /** Top level controller: owns save data, renderer, audio and the current game. */
@@ -47,6 +52,7 @@ export class App {
     this.canvas = document.getElementById('game') as HTMLCanvasElement;
     this.ui = document.getElementById('ui')!;
     this.save = loadSave();
+    ensureContracts(this.save);
     this.renderer = new Renderer(this.canvas);
     this.applySettings();
     this.menus = new Menus(this);
@@ -75,6 +81,8 @@ export class App {
 
   applySettings() {
     const s = this.save.settings;
+    const paint = PAINTS.find((p) => p.id === s.paint && paintUnlocked(this.save, p)) ?? PAINTS[0];
+    if (setPaint(paint)) { this.renderer.sprites.clear(); clearIconCache(); }
     this.renderer.settings.shake = s.shake;
     this.renderer.settings.dmgNumbers = s.dmgNumbers;
     const q = this.renderer.settings.quality;
@@ -125,6 +133,17 @@ export class App {
     let map = MAPS[o.mapIdx];
     if (o.mode === 'nightmare') mods = NIGHTMARE;
     if (o.mode === 'endless') mods = ENDLESS;
+    if (o.mode === 'recruit') mods = RECRUIT;
+    if (o.mode === 'bossrush') {
+      mods = BOSSRUSH;
+      map = { ...map, waves: bossRushWaves(map) };
+    }
+    if (o.mode === 'weekly' && o.weeklyKey) {
+      const d = weeklyChallenge(o.weeklyKey, MAPS.length);
+      mods = d.mods;
+      seed = d.seed;
+      map = MAPS[d.mapIdx];
+    }
     if (o.mode === 'daily' && o.dailyKey) {
       const d = dailyChallenge(o.dailyKey, MAPS.length);
       mods = d.mods;
@@ -136,7 +155,7 @@ export class App {
 
   startRun(o: RunOptions) {
     const cfg = this.configFor(o);
-    this.run = { ...o, mapIdx: MAPS.indexOf(cfg.map) };
+    this.run = { ...o, mapIdx: MAPS.findIndex((m) => m.id === cfg.map.id) };
     this.beginGame(new Game(cfg, this.save.seen));
     this.save.run = null;
     this.persist();
@@ -147,7 +166,7 @@ export class App {
     if (!snap) return;
     const mapIdx = MAPS.findIndex((m) => m.id === snap.mapId);
     if (mapIdx < 0) { this.save.run = null; return; }
-    const o: RunOptions = { mapIdx, mode: snap.mode as GameMode, dailyKey: snap.dailyKey };
+    const o: RunOptions = { mapIdx, mode: snap.mode as GameMode, dailyKey: snap.dailyKey, weeklyKey: snap.weeklyKey };
     const cfg = this.configFor(o);
     cfg.seed = snap.seed;
     const g = new Game(cfg, this.save.seen);
@@ -347,7 +366,7 @@ export class App {
       }
     } else if (ev.t === 'waveclear') {
       if (g.phase === 'build' && this.run) {
-        this.save.run = { ...g.snapshot(), dailyKey: this.run.dailyKey };
+        this.save.run = { ...g.snapshot(), dailyKey: this.run.dailyKey, weeklyKey: this.run.weeklyKey };
         this.persist();
       }
     } else if (ev.t === 'victory' || ev.t === 'defeat') {
@@ -358,7 +377,7 @@ export class App {
   private finishRun(g: Game) {
     if (this.ended || !this.run) return;
     this.ended = true;
-    const r = resultFromGame(g, this.maxGold, this.run.dailyKey);
+    const r = resultFromGame(g, this.maxGold, this.run.dailyKey, this.run.weeklyKey);
     const reward: Reward = applyRun(this.save, r, g, g.cfg.map.tier);
     this.save.run = null;
     this.persist(true);
