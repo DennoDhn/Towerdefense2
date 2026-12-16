@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { Game } from '../src/game/game';
 import { MAPS } from '../src/data/maps';
 import { NO_MODS, type Modifiers } from '../src/data/types';
-import { defaultMeta } from '../src/game/config';
 import { ALL_MIX, runBot } from '../src/game/autoplay';
 import { NIGHTMARE } from '../src/data/modifiers';
 import { expectedMeta } from './helpers';
